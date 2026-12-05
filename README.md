@@ -31,6 +31,7 @@ OSRS Events: Claimed Zalcano in Clan bingo night - approved
 | NPC kills and their drops | any monster the loot tracker sees |
 | Other loot | clue caskets, chests, raid rewards, Herbiboar |
 | Collection log entries | needs the game's own collection log chat setting |
+| Pets | the pet that follows you or lands in your backpack |
 | Kill counts and completions | bosses, Wintertodt, Chambers of Xeric, Barrows |
 | Activity counters with their own wording | Hunters' Rumours, Guardians of the Rift, Hallowed Sepulchre per floor, the Grand Hallowed Coffin |
 

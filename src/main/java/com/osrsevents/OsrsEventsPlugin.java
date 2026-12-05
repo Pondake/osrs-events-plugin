@@ -20,11 +20,15 @@ import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.ChatMessageType;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.InventoryID;
+import net.runelite.api.Item;
+import net.runelite.api.ItemContainer;
 import net.runelite.api.NPC;
 import net.runelite.api.Player;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
+import net.runelite.api.events.ItemContainerChanged;
 import net.runelite.client.callback.ClientThread;
 import java.awt.Color;
 import net.runelite.client.chat.ChatColorType;
@@ -76,6 +80,8 @@ public class OsrsEventsPlugin extends Plugin
 	private static final int IDLE_REFRESH_SECONDS = 600;
 	private static final int RETRY_TICKS = 10;
 	private static final int MAX_ATTEMPTS = 30;
+	/** The follower or the inventory item shows up a tick or two after the pet message. */
+	private static final int PET_WAIT_TICKS = 5;
 
 	@Inject
 	private Client client;
@@ -125,6 +131,11 @@ public class OsrsEventsPlugin extends Plugin
 	private boolean connectPending;
 	private final Set<String> seenVerdicts = new HashSet<>();
 	private boolean verdictsSeeded;
+	private PetMessage petPending;
+	private int petTick;
+	private Map<Integer, Integer> inventory = Collections.emptyMap();
+	private List<Integer> inventoryAdded = Collections.emptyList();
+	private int inventoryAddedTick = -1;
 
 	private static final class Pending
 	{
@@ -172,6 +183,9 @@ public class OsrsEventsPlugin extends Plugin
 		activityTicks.clear();
 		activityCounts.clear();
 		verdictsSeeded = false;
+		petPending = null;
+		inventory = Collections.emptyMap();
+		inventoryAdded = Collections.emptyList();
 		rejected = false;
 		characters = Collections.emptyList();
 		identitySentFor = null;
@@ -309,6 +323,8 @@ public class OsrsEventsPlugin extends Plugin
 			}
 		}
 
+		resolvePet();
+
 		ticks++;
 		if (ticks >= refreshEveryTicks())
 		{
@@ -401,9 +417,92 @@ public class OsrsEventsPlugin extends Plugin
 			return;
 		}
 
+		PetMessage pet = PetMessage.parse(message);
+		if (pet != null)
+		{
+			petPending = pet;
+			petTick = client.getTickCount();
+			resolvePet();
+			return;
+		}
+
 		if (message.startsWith(COLLECTION_LOG_PREFIX))
 		{
 			report("item", message.substring(COLLECTION_LOG_PREFIX.length()).trim(), 1, context("collection_log", null, null));
+		}
+	}
+
+	@Subscribe
+	public void onItemContainerChanged(ItemContainerChanged event)
+	{
+		if (event.getContainerId() != InventoryID.INVENTORY.getId())
+		{
+			return;
+		}
+
+		Map<Integer, Integer> now = count(event.getItemContainer());
+		List<Integer> added = now.keySet().stream()
+			.filter(id -> now.get(id) > inventory.getOrDefault(id, 0))
+			.collect(Collectors.toList());
+		inventory = now;
+
+		if (!added.isEmpty())
+		{
+			inventoryAdded = added;
+			inventoryAddedTick = client.getTickCount();
+			resolvePet();
+		}
+	}
+
+	private static Map<Integer, Integer> count(ItemContainer container)
+	{
+		Map<Integer, Integer> counts = new HashMap<>();
+		if (container != null)
+		{
+			for (Item item : container.getItems())
+			{
+				if (item.getId() > 0)
+				{
+					counts.merge(item.getId(), Math.max(item.getQuantity(), 1), Integer::sum);
+				}
+			}
+		}
+		return counts;
+	}
+
+	/**
+	 * Names the pet a pet message announced. A pet that follows is the new
+	 * follower; one that went into the backpack is the one item that just
+	 * arrived there, and nothing is reported when that is not one item.
+	 * Reported under its own source, so the server can tell it apart from the
+	 * collection log line that may announce the same pet.
+	 */
+	private void resolvePet()
+	{
+		if (petPending == null)
+		{
+			return;
+		}
+
+		String name = null;
+		if (petPending == PetMessage.FOLLOWER)
+		{
+			NPC follower = client.getFollower();
+			name = follower == null ? null : follower.getName();
+		}
+		else if (inventoryAddedTick >= petTick && inventoryAdded.size() == 1)
+		{
+			name = itemManager.getItemComposition(inventoryAdded.get(0)).getName();
+		}
+
+		if (name != null)
+		{
+			petPending = null;
+			report("item", name, 1, context("pet", null, null));
+		}
+		else if (client.getTickCount() - petTick > PET_WAIT_TICKS)
+		{
+			petPending = null;
 		}
 	}
 
