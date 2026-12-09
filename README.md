@@ -40,6 +40,11 @@ More sources are added as boards ask for them. The matching is by name, so a
 square usually starts working the moment the site knows what to watch for —
 no plugin update needed.
 
+Only the main game counts. Nothing is reported from Leagues, Deadman,
+Hardcore Worlds, Fresh Start, beta, tournament, speedrun, Last Man Standing
+or PvP Arena worlds: those have their own characters, economy or drop rates,
+and event standings follow the main game's hiscores.
+
 ## What leaves your client
 
 Only what an open square is waiting for. The site sends a watch list; a name

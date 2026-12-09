@@ -645,6 +645,11 @@ public class OsrsEventsPlugin extends Plugin
 			return;
 		}
 
+		if (!EventWorld.counts(client.getWorldType()))
+		{
+			return;
+		}
+
 		if ("npc_kill".equals(kind) && reportedAlready(name))
 		{
 			return;
