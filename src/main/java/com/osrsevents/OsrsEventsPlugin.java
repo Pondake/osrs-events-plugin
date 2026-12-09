@@ -417,6 +417,17 @@ public class OsrsEventsPlugin extends Plugin
 			return;
 		}
 
+		String victim = PlayerKill.parse(message);
+		if (victim != null)
+		{
+			// The line alone could be an NPC's; somebody of that name standing here makes it a player.
+			if (isPlayerNearby(victim))
+			{
+				report("player_kill", PlayerKill.TASK, 1, context("player_kill", null, null));
+			}
+			return;
+		}
+
 		PetMessage pet = PetMessage.parse(message);
 		if (pet != null)
 		{
@@ -468,6 +479,20 @@ public class OsrsEventsPlugin extends Plugin
 			}
 		}
 		return counts;
+	}
+
+	private boolean isPlayerNearby(String name)
+	{
+		String wanted = NameMatcher.normalize(name.replace('\u00A0', ' '));
+		for (Player player : client.getTopLevelWorldView().players())
+		{
+			if (player != null && player != client.getLocalPlayer() && player.getName() != null
+				&& NameMatcher.normalize(player.getName().replace('\u00A0', ' ')).equals(wanted))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

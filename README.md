@@ -33,6 +33,7 @@ OSRS Events: Claimed Zalcano in Clan bingo night - approved
 | Collection log entries | needs the game's own collection log chat setting |
 | Pets | the pet that follows you or lands in your backpack |
 | Kill counts and completions | bosses, Wintertodt, Chambers of Xeric, Barrows |
+| Player kills | a square on the "Player killing" wiki page, counted per kill (not Clan Wars) |
 | Activity counters with their own wording | Hunters' Rumours, Guardians of the Rift, Hallowed Sepulchre per floor, the Grand Hallowed Coffin |
 
 More sources are added as boards ask for them. The matching is by name, so a
