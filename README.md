@@ -31,12 +31,19 @@ OSRS Events: Claimed Zalcano in Clan bingo night - approved
 | NPC kills and their drops | any monster the loot tracker sees |
 | Other loot | clue caskets, chests, raid rewards, Herbiboar |
 | Collection log entries | needs the game's own collection log chat setting |
+| Pets | the pet that follows you or lands in your backpack |
 | Kill counts and completions | bosses, Wintertodt, Chambers of Xeric, Barrows |
+| Player kills | a square on the "Player killing" wiki page, counted per kill (not Clan Wars) |
 | Activity counters with their own wording | Hunters' Rumours, Guardians of the Rift, Hallowed Sepulchre per floor, the Grand Hallowed Coffin |
 
 More sources are added as boards ask for them. The matching is by name, so a
 square usually starts working the moment the site knows what to watch for —
 no plugin update needed.
+
+Only the main game counts. Nothing is reported from Leagues, Deadman,
+Hardcore Worlds, Fresh Start, beta, tournament, speedrun, Last Man Standing
+or PvP Arena worlds: those have their own characters, economy or drop rates,
+and event standings follow the main game's hiscores.
 
 ## What leaves your client
 
