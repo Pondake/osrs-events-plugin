@@ -23,12 +23,17 @@ import net.runelite.api.GameState;
 import net.runelite.api.InventoryID;
 import net.runelite.api.Item;
 import net.runelite.api.ItemContainer;
+import net.runelite.api.MenuAction;
 import net.runelite.api.NPC;
 import net.runelite.api.Player;
+import net.runelite.api.Point;
 import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.ItemContainerChanged;
+import net.runelite.api.events.PostMenuSort;
+import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
 import java.awt.Color;
 import net.runelite.client.chat.ChatColorType;
@@ -48,9 +53,10 @@ import net.runelite.client.plugins.loottracker.LootReceived;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.NavigationButton;
+import net.runelite.client.util.ColorUtil;
 import net.runelite.client.util.ImageUtil;
+import net.runelite.client.util.LinkBrowser;
 import net.runelite.http.api.loottracker.LootRecordType;
-import okhttp3.HttpUrl;
 
 @Slf4j
 @PluginDescriptor(
@@ -136,6 +142,8 @@ public class OsrsEventsPlugin extends Plugin
 	private Map<Integer, Integer> inventory = Collections.emptyMap();
 	private List<Integer> inventoryAdded = Collections.emptyList();
 	private int inventoryAddedTick = -1;
+	/** Whether a line with one of our links was sent to chat; until then there is nothing to look for under the mouse. */
+	private volatile boolean linkInChat;
 
 	private static final class Pending
 	{
@@ -190,6 +198,7 @@ public class OsrsEventsPlugin extends Plugin
 		characters = Collections.emptyList();
 		identitySentFor = null;
 		notAddedReason = null;
+		linkInChat = false;
 	}
 
 	@Subscribe
@@ -269,7 +278,7 @@ public class OsrsEventsPlugin extends Plugin
 		}
 		else if (!api.isConfigured())
 		{
-			panel.setStatus("Paste your plugin code in the settings. The Server must start with https://.", false);
+			panel.setStatus(notConfigured(), false, "Create a plugin code", SiteLink.PLUGIN_CODE.url(config.serverUrl()));
 		}
 		else if (client.getGameState() != GameState.LOGGED_IN)
 		{
@@ -691,7 +700,7 @@ public class OsrsEventsPlugin extends Plugin
 		{
 			if (announce)
 			{
-				chat("Paste your plugin code and check the Server setting. It must start with https://.");
+				chat(notConfigured());
 			}
 			return;
 		}
@@ -717,15 +726,17 @@ public class OsrsEventsPlugin extends Plugin
 
 			if (status == 401 || status == 404)
 			{
-				stop(status, body);
+				stop(status);
 			}
 
 			panel.setEvents(null, null);
 			panel.setRaces(null, null);
-			panel.setStatus(status == 401 ? "The plugin code was not recognised. Create a new one in your settings on the site."
-				: status == 404 ? "The plugin is switched off on " + config.serverUrl().trim() + "."
-				: status == -1 ? "No answer from " + config.serverUrl().trim() + "."
-				: "The server answered " + status + ".", false);
+			if (status != 401)
+			{
+				panel.setStatus(status == 404 ? "The plugin is switched off on " + config.serverUrl().trim() + "."
+					: status == -1 ? "No answer from " + config.serverUrl().trim() + "."
+					: "The server answered " + status + ".", false);
+			}
 
 			if (announce)
 			{
@@ -890,11 +901,11 @@ public class OsrsEventsPlugin extends Plugin
 		}
 		else if (main == null)
 		{
-			panel.setCharacter(character, "Your account has no OSRS character yet. Drops are not sent.");
+			panel.setCharacter(character, "Your account has no OSRS character yet. Drops are not sent.", nameSettingsUrl());
 		}
 		else if (current == null)
 		{
-			panel.setCharacter(character, "Not on your account, so drops are not sent. " + whyNotAdded(notAddedReason, maxCharacters));
+			panel.setCharacter(character, "Not on your account, so drops are not sent. " + whyNotAdded(notAddedReason, maxCharacters), nameSettingsUrl());
 		}
 		else
 		{
@@ -926,9 +937,19 @@ public class OsrsEventsPlugin extends Plugin
 	/** Where a player sets the OSRS name on the site. */
 	private String nameSettingsUrl()
 	{
-		HttpUrl base = OsrsEventsApi.baseUrl(config.serverUrl());
+		String url = SiteLink.CHARACTERS.url(config.serverUrl());
 
-		return base == null ? "the site" : base.resolve("/settings/connections").toString();
+		return url == null ? "the site" : url;
+	}
+
+	/** What is missing before the plugin can connect: a code, or a server it may talk to. */
+	private String notConfigured()
+	{
+		String url = SiteLink.PLUGIN_CODE.url(config.serverUrl());
+
+		return url == null
+			? "Check the Server in the plugin settings. It must start with https://."
+			: "Paste your plugin code in the plugin settings. Create one at " + url + ".";
 	}
 
 	/** The account's characters, main first. A server that predates alts only sends the main's rsn and proven. */
@@ -1041,7 +1062,7 @@ public class OsrsEventsPlugin extends Plugin
 			}
 			else if (status == 401 || status == 404)
 			{
-				stop(status, body);
+				stop(status);
 			}
 			else if (status == 422)
 			{
@@ -1059,7 +1080,7 @@ public class OsrsEventsPlugin extends Plugin
 	}
 
 	/** 401: the code is wrong until the config changes. 404: the API is off for now; the periodic refresh finds it again. */
-	private void stop(int status, String body)
+	private void stop(int status)
 	{
 		watch = Collections.emptySet();
 		characters = Collections.emptyList();
@@ -1068,7 +1089,8 @@ public class OsrsEventsPlugin extends Plugin
 		if (status == 401)
 		{
 			rejected = true;
-			api.message(body, this::chat);
+			panel.setStatus("The plugin code was not recognised.", false, "Create a new code", SiteLink.PLUGIN_CODE.url(config.serverUrl()));
+			chat("Plugin code not recognised. Create a new one at " + SiteLink.PLUGIN_CODE.url(config.serverUrl()) + " and paste it in the plugin settings.");
 		}
 	}
 
@@ -1163,9 +1185,77 @@ public class OsrsEventsPlugin extends Plugin
 		return new ChatMessageBuilder().append(config.accent(), "OSRS Events: ");
 	}
 
+	/** A link to one of our settings pages gets the accent colour, and can be clicked: see onPostMenuSort. */
 	private void chat(String text)
 	{
-		chat(line().append(ChatColorType.NORMAL).append(text));
+		String url = SiteLink.find(text, config.serverUrl());
+		if (url == null)
+		{
+			chat(line().append(ChatColorType.NORMAL).append(text));
+			return;
+		}
+
+		int at = text.indexOf(url);
+		linkInChat = true;
+		chat(line()
+			.append(ChatColorType.NORMAL).append(text.substring(0, at))
+			.append(config.accent(), url)
+			.append(ChatColorType.NORMAL).append(text.substring(at + url.length())));
+	}
+
+	/**
+	 * The game has no links in chat, so a line of ours that holds one gets a
+	 * menu entry while the mouse is on it. It is the top entry, which makes it
+	 * the left click too. It only opens the browser; nothing goes to the game.
+	 */
+	@Subscribe
+	public void onPostMenuSort(PostMenuSort event)
+	{
+		if (!linkInChat || client.isMenuOpen())
+		{
+			return;
+		}
+
+		String url = linkUnderMouse();
+		if (url != null)
+		{
+			client.createMenuEntry(-1)
+				.setOption("Open")
+				.setTarget(ColorUtil.wrapWithColorTag("OSRS Events settings", config.accent()))
+				.setType(MenuAction.RUNELITE)
+				.onClick(e -> LinkBrowser.browse(url));
+		}
+	}
+
+	private String linkUnderMouse()
+	{
+		Widget chatbox = client.getWidget(InterfaceID.Chatbox.SCROLLAREA);
+		Point mouse = client.getMouseCanvasPosition();
+		// Scrolled-away lines keep their bounds, so the chatbox itself has to hold the mouse too.
+		if (chatbox == null || chatbox.isHidden() || mouse == null || !chatbox.getBounds().contains(mouse.getX(), mouse.getY()))
+		{
+			return null;
+		}
+
+		Widget[] lines = chatbox.getDynamicChildren();
+		if (lines == null)
+		{
+			return null;
+		}
+
+		for (Widget line : lines)
+		{
+			if (line != null && !line.isHidden() && line.getBounds().contains(mouse.getX(), mouse.getY()))
+			{
+				String url = SiteLink.find(line.getText(), config.serverUrl());
+				if (url != null)
+				{
+					return url;
+				}
+			}
+		}
+
+		return null;
 	}
 
 	private void chat(ChatMessageBuilder message)

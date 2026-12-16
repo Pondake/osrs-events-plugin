@@ -71,6 +71,8 @@ class OsrsEventsPanel extends PluginPanel
 	private final JLabel status = wrapped("Starting…", Color.WHITE);
 	private final JLabel character = wrapped("Not logged in", Color.WHITE);
 	private final JLabel characterDetail = wrapped("", ColorScheme.LIGHT_GRAY_COLOR);
+	private final JButton statusLink = linkButton();
+	private final JButton characterLink = linkButton();
 	private final JPanel events = column();
 	private final JPanel recent = column();
 	private final JPanel races = column();
@@ -99,6 +101,7 @@ class OsrsEventsPanel extends PluginPanel
 		check.setAlignmentX(LEFT_ALIGNMENT);
 		check.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
 		top.add(check);
+		top.add(statusLink);
 		content.add(top);
 
 		JPanel who = column();
@@ -107,6 +110,7 @@ class OsrsEventsPanel extends PluginPanel
 		character.setFont(FontManager.getRunescapeBoldFont());
 		who.add(character);
 		who.add(characterDetail);
+		who.add(characterLink);
 		content.add(who);
 
 		content.add(spacer(10));
@@ -131,21 +135,54 @@ class OsrsEventsPanel extends PluginPanel
 	/** @param ok green when true, red when false, grey when null: nothing wrong, nothing to do yet */
 	void setStatus(String text, Boolean ok)
 	{
+		setStatus(text, ok, null, null);
+	}
+
+	/** @param url the page that fixes it, behind a button labelled link; null for no button */
+	void setStatus(String text, Boolean ok, String link, String url)
+	{
 		SwingUtilities.invokeLater(() ->
 		{
 			status.setText(html("● " + text));
 			status.setForeground(ok == null ? ColorScheme.LIGHT_GRAY_COLOR : ok ? ColorScheme.PROGRESS_COMPLETE_COLOR : ColorScheme.PROGRESS_ERROR_COLOR);
+			showLink(statusLink, link, url);
 		});
 	}
 
 	/** @param detail under the name: which role it has, or why drops from it are not sent */
 	void setCharacter(String name, String detail)
 	{
+		setCharacter(name, detail, null);
+	}
+
+	/** @param url where the characters on the account are set, or null for no button */
+	void setCharacter(String name, String detail, String url)
+	{
 		SwingUtilities.invokeLater(() ->
 		{
 			character.setText(html(name));
 			characterDetail.setText(html(detail));
+			showLink(characterLink, "Open character settings", url);
 		});
+	}
+
+	private static JButton linkButton()
+	{
+		JButton button = new JButton();
+		button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+		button.setAlignmentX(LEFT_ALIGNMENT);
+		button.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
+		button.addActionListener(e -> LinkBrowser.browse(button.getActionCommand()));
+		button.setVisible(false);
+		return button;
+	}
+
+	private static void showLink(JButton button, String text, String url)
+	{
+		button.setText(text);
+		button.setActionCommand(url);
+		button.setToolTipText(url);
+		button.setVisible(url != null);
 	}
 
 	/** @param others events that are not running; the races among them go to the race table */
