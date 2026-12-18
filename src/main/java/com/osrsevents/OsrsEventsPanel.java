@@ -71,6 +71,8 @@ class OsrsEventsPanel extends PluginPanel
 	private final JLabel status = wrapped("Starting…", Color.WHITE);
 	private final JLabel character = wrapped("Not logged in", Color.WHITE);
 	private final JLabel characterDetail = wrapped("", ColorScheme.LIGHT_GRAY_COLOR);
+	private final JLabel heldText = wrapped("", ColorScheme.PROGRESS_ERROR_COLOR);
+	private final JPanel held = column();
 	private final JPanel events = column();
 	private final JPanel recent = column();
 	private final JPanel races = column();
@@ -81,7 +83,7 @@ class OsrsEventsPanel extends PluginPanel
 	private List<ApiModels.EventInfo> shownEvents;
 	private List<ApiModels.OtherEvent> shownOthers;
 
-	OsrsEventsPanel(Runnable checkConnection)
+	OsrsEventsPanel(Runnable checkConnection, Runnable retryHeld)
 	{
 		setLayout(new BorderLayout());
 		setBorder(new EmptyBorder(0, 0, 10, 0));
@@ -100,6 +102,18 @@ class OsrsEventsPanel extends PluginPanel
 		check.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
 		top.add(check);
 		content.add(top);
+
+		held.setBorder(new EmptyBorder(0, 10, 6, 10));
+		held.add(heldText);
+		held.add(spacer(6));
+		JButton retry = new JButton("Retry");
+		retry.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+		retry.addActionListener(e -> retryHeld.run());
+		retry.setAlignmentX(LEFT_ALIGNMENT);
+		retry.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
+		held.add(retry);
+		held.setVisible(false);
+		content.add(held);
 
 		JPanel who = column();
 		who.setBackground(ColorScheme.DARKER_GRAY_COLOR);
@@ -135,6 +149,18 @@ class OsrsEventsPanel extends PluginPanel
 		{
 			status.setText(html("● " + text));
 			status.setForeground(ok == null ? ColorScheme.LIGHT_GRAY_COLOR : ok ? ColorScheme.PROGRESS_COMPLETE_COLOR : ColorScheme.PROGRESS_ERROR_COLOR);
+		});
+	}
+
+	/** Reports that could not reach the site; 0 hides the Retry button. */
+	void setHeld(int count)
+	{
+		SwingUtilities.invokeLater(() ->
+		{
+			heldText.setText(html(count == 1 ? "1 report not sent yet." : count + " reports not sent yet."));
+			held.setVisible(count > 0);
+			revalidate();
+			repaint();
 		});
 	}
 
