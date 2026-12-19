@@ -193,13 +193,13 @@ public interface OsrsEventsConfig extends Config
 	@ConfigItem(
 		keyName = "refreshSeconds",
 		name = "Refresh every (seconds)",
-		description = "How often to ask the site what to watch and whether a claim was reviewed. While you sit idle this backs off to ten minutes.",
+		description = "How often to ask the site what to watch and whether a claim was reviewed. While a claim waits for a host it asks every 15 seconds. While you sit idle this backs off to ten minutes.",
 		section = ADVANCED,
 		position = 32
 	)
 	@Range(min = 15, max = 600)
 	default int refreshSeconds()
 	{
-		return 60;
+		return 30;
 	}
 }

@@ -93,6 +93,7 @@ public class OsrsEventsPlugin extends Plugin
 	/** Client ticks (20ms) without mouse or keyboard before the refresh backs off. */
 	private static final int IDLE_CLIENT_TICKS = 15_000;
 	private static final int IDLE_REFRESH_SECONDS = 600;
+	private static final int PENDING_REFRESH_SECONDS = 15;
 	private static final int RETRY_TICKS = 10;
 	/** The follower or the inventory item shows up a tick or two after the pet message. */
 	private static final int PET_WAIT_TICKS = 5;
@@ -148,6 +149,8 @@ public class OsrsEventsPlugin extends Plugin
 	private boolean connectPending;
 	private final Set<String> seenVerdicts = new HashSet<>();
 	private boolean verdictsSeeded;
+	/** A claim waits for a host, so the next answer is worth asking for sooner. */
+	private volatile boolean claimPending;
 	/** What was last said about rolling on each board (turn and whether it is allowed), by event id. Null until the first answer. */
 	private volatile Map<String, String> announcedRolls;
 	private PetMessage petPending;
@@ -196,6 +199,7 @@ public class OsrsEventsPlugin extends Plugin
 		activityCounts.clear();
 		verdictsSeeded = false;
 		announcedRolls = null;
+		claimPending = false;
 		boardLinks.clear();
 		petPending = null;
 		inventory = Collections.emptyMap();
@@ -375,7 +379,9 @@ public class OsrsEventsPlugin extends Plugin
 	private int refreshEveryTicks()
 	{
 		boolean idle = client.getMouseIdleTicks() > IDLE_CLIENT_TICKS && client.getKeyboardIdleTicks() > IDLE_CLIENT_TICKS;
-		int seconds = idle ? IDLE_REFRESH_SECONDS : Math.min(Math.max(config.refreshSeconds(), 15), IDLE_REFRESH_SECONDS);
+		int seconds = idle ? IDLE_REFRESH_SECONDS
+			: claimPending ? PENDING_REFRESH_SECONDS
+			: Math.min(Math.max(config.refreshSeconds(), PENDING_REFRESH_SECONDS), IDLE_REFRESH_SECONDS);
 
 		return (int) Math.ceil(seconds / 0.6);
 	}
@@ -728,6 +734,8 @@ public class OsrsEventsPlugin extends Plugin
 				ApiModels.EventsResponse events = api.parse(body, ApiModels.EventsResponse.class);
 				watch = events == null || events.watch == null ? Collections.emptySet() : new HashSet<>(events.watch);
 				characters = charactersOf(events);
+				claimPending = events != null && events.events != null
+					&& events.events.stream().anyMatch(event -> event.standing != null && event.standing.pending > 0);
 				log.debug("osrs-events watching {} names", watch.size());
 				panel.setStatus(OsrsEventsPanel.State.OK, "Connected", config.serverUrl().trim().replaceFirst("^https?://", ""));
 				if (outbox.held() > 0)

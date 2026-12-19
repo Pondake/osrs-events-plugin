@@ -4,6 +4,8 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Cursor;
 import java.awt.Dimension;
+import java.awt.GridLayout;
+import java.awt.Insets;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.time.LocalTime;
@@ -12,7 +14,6 @@ import java.time.format.DateTimeParseException;
 import java.util.Locale;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.Deque;
@@ -86,7 +87,7 @@ class OsrsEventsPanel extends PluginPanel
 	private final JPanel races = column();
 	private final JPanel raceSection = column();
 	private final Deque<Recent> recentRows = new ArrayDeque<>();
-	/** Events whose targets are shown; the rest are folded. Survives a refresh. */
+	/** Bingo cards whose open squares are shown; the rest are folded. Survives a refresh. */
 	private final Set<String> expanded = new HashSet<>();
 	private List<ApiModels.EventInfo> shownEvents;
 	private List<ApiModels.OtherEvent> shownOthers;
@@ -134,7 +135,7 @@ class OsrsEventsPanel extends PluginPanel
 		content.add(who);
 
 		content.add(spacer(GAP));
-		content.add(header("#", "Events", "Open"));
+		content.add(sectionTitle("Events"));
 		content.add(events);
 
 		raceSection.add(spacer(GAP));
@@ -227,7 +228,7 @@ class OsrsEventsPanel extends PluginPanel
 	}
 
 	/** A full-width button with the gap above it, so hiding the two together leaves no hole. */
-	private static JPanel spaced(JButton button)
+	private static JPanel spaced(JComponent button)
 	{
 		button.setPreferredSize(new Dimension(0, BUTTON_HEIGHT));
 		JPanel slot = new JPanel(new BorderLayout());
@@ -259,10 +260,8 @@ class OsrsEventsPanel extends PluginPanel
 	}
 
 	/**
-	 * Every event the player is in, one row each, with its open squares or
-	 * tiles folded under it. An event with nothing open still gets its row,
-	 * so the list says which events the account plays and not only which
-	 * have work left. The chevron folds; the title opens the event.
+	 * Every event the player is in, one block each: where they stand, what
+	 * they are on now and a button to the event.
 	 */
 	private void renderEvents()
 	{
@@ -278,47 +277,186 @@ class OsrsEventsPanel extends PluginPanel
 		{
 			for (ApiModels.EventInfo event : list)
 			{
-				List<ApiModels.Target> targets = event.targets == null ? Collections.emptyList() : event.targets;
-				boolean open = expanded.contains(event.id);
-				events.add(eventRow(event, targets.size(), open));
-
-				if (!open)
+				if (events.getComponentCount() > 0)
 				{
-					continue;
+					events.add(spacer(GAP));
 				}
-				if (targets.isEmpty())
+				events.add(eventBlock(event));
+				if (expanded.contains(event.id))
 				{
-					events.add(row(0, "", "Nothing the plugin can complete", "", ColorScheme.LIGHT_GRAY_COLOR,
-						"No open square or tile that links a wiki page"));
-					continue;
-				}
-
-				int shown = Math.min(targets.size(), MAX_TARGETS_SHOWN);
-				for (int i = 0; i < shown; i++)
-				{
-					ApiModels.Target target = targets.get(i);
-					String label = target.label != null ? target.label : String.valueOf(target.name);
-					events.add(row(i,
-						"bingo_square".equals(target.kind) ? "" : String.valueOf(target.position),
-						label,
-						need(target),
-						ColorScheme.LIGHT_GRAY_COLOR,
-						target.name != null && !target.name.equals(label) ? label + " (" + target.name + ")" : label));
-				}
-				if (targets.size() > shown)
-				{
-					events.add(row(shown, "", "+ " + (targets.size() - shown) + " more on the site", "", ColorScheme.LIGHT_GRAY_COLOR, null));
+					addTargets(event.targets);
 				}
 			}
 		}
 
-		if (shownOthers != null)
+		if (anyOther)
 		{
+			if (events.getComponentCount() > 0)
+			{
+				events.add(spacer(GAP));
+			}
 			shownOthers.stream().filter(o -> !o.isRace()).forEach(o -> events.add(otherRow(o)));
 		}
 
 		events.revalidate();
 		events.repaint();
+	}
+
+	private JComponent eventBlock(ApiModels.EventInfo event)
+	{
+		boolean bingo = "BINGO".equals(event.type);
+		JPanel block = column();
+		block.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+		block.setBorder(new EmptyBorder(GAP, GAP, GAP, GAP));
+
+		JLabel title = wrapped(String.valueOf(event.title), Color.WHITE);
+		title.setFont(FontManager.getRunescapeBoldFont());
+		block.add(title);
+
+		ApiModels.Standing standing = event.standing;
+		if (standing != null)
+		{
+			block.add(spacer(4));
+			block.add(ends(
+				bingo ? standing.at + " of " + standing.of + " squares" : "Tile " + standing.at + " of " + standing.of,
+				standing.rank == null ? "" : "Rank " + standing.rank + " of " + standing.entrants));
+		}
+
+		block.add(spacer(GAP));
+		if (event.finish != null)
+		{
+			block.add(wrapped((event.finish.team != null ? event.finish.team : "You") + " finished " + OsrsEventsPlugin.ordinal(event.finish.place)
+				+ (event.finish.provisional ? ", for now. Earlier claims are still in review." : "."), GOLD));
+		}
+		else if (bingo)
+		{
+			addCardState(block, event);
+		}
+		else
+		{
+			addTileState(block, event);
+		}
+
+		JPanel buttons = new JPanel(new GridLayout(1, 0, GAP / 2, 0));
+		buttons.setOpaque(false);
+		int open = event.targets == null ? 0 : event.targets.size();
+		if (bingo && open > 0)
+		{
+			buttons.add(button(expanded.contains(event.id) ? "Hide squares" : "Show squares", () ->
+			{
+				if (!expanded.remove(event.id))
+				{
+					expanded.add(event.id);
+				}
+				renderEvents();
+			}));
+		}
+		if (event.url != null && OsrsEventsApi.baseUrl(event.url) != null)
+		{
+			JButton openEvent = button(event.roll != null && event.roll.allowed ? "Roll on the site" : bingo ? "Open card" : "Open board",
+				() -> LinkBrowser.browse(event.url));
+			openEvent.setToolTipText(event.url);
+			buttons.add(openEvent);
+		}
+		if (buttons.getComponentCount() > 0)
+		{
+			block.add(spaced(buttons));
+		}
+
+		return block;
+	}
+
+	private static void addCardState(JPanel block, ApiModels.EventInfo event)
+	{
+		int open = event.targets == null ? 0 : event.targets.size();
+		block.add(wrapped(open == 0 ? "No open square the plugin can complete."
+			: open == 1 ? "1 open square the plugin can complete." : open + " open squares the plugin can complete.", Color.WHITE));
+		if (event.standing != null && event.standing.pending > 0)
+		{
+			block.add(wrapped(event.standing.pending + " waiting for a host", ColorScheme.BRAND_ORANGE));
+		}
+	}
+
+	/** The task of the tile stood on, and under it how far it is. */
+	private static void addTileState(JPanel block, ApiModels.EventInfo event)
+	{
+		ApiModels.Tile tile = event.tile;
+		if (tile == null)
+		{
+			boolean none = event.targets == null || event.targets.isEmpty();
+			block.add(wrapped(none ? "Nothing the plugin can complete here." : String.valueOf(event.targets.get(0).label), Color.WHITE));
+			return;
+		}
+
+		block.add(wrapped(tile.label == null ? "No task on this tile" : tile.label, Color.WHITE));
+		block.add(spacer(2));
+
+		if ("done".equals(tile.state))
+		{
+			String who = event.roll != null && event.roll.team ? "Your team" : "You";
+			block.add(event.roll == null ? wrapped("Done", ColorScheme.PROGRESS_COMPLETE_COLOR)
+				: event.roll.allowed ? wrapped(who + " may roll the dice", ColorScheme.PROGRESS_COMPLETE_COLOR)
+				: wrapped("No rolls left today", ColorScheme.BRAND_ORANGE));
+		}
+		else if ("pending".equals(tile.state))
+		{
+			block.add(wrapped("Waiting for a host", ColorScheme.BRAND_ORANGE));
+		}
+		else if ("rejected".equals(tile.state))
+		{
+			block.add(wrapped("Rejected by a host, see the board", ColorScheme.BRAND_ORANGE));
+		}
+		else
+		{
+			block.add(wrapped(!tile.automatic ? "Claim this one on the site"
+				: tile.required > 1 ? tile.progress + " of " + tile.required + " done" : "Not done yet", ColorScheme.LIGHT_GRAY_COLOR));
+		}
+	}
+
+	private void addTargets(List<ApiModels.Target> targets)
+	{
+		if (targets == null)
+		{
+			return;
+		}
+
+		int shown = Math.min(targets.size(), MAX_TARGETS_SHOWN);
+		for (int i = 0; i < shown; i++)
+		{
+			ApiModels.Target target = targets.get(i);
+			String label = target.label != null ? target.label : String.valueOf(target.name);
+			events.add(row(i, "", label, need(target), ColorScheme.LIGHT_GRAY_COLOR,
+				target.name != null && !target.name.equals(label) ? label + " (" + target.name + ")" : label));
+		}
+		if (targets.size() > shown)
+		{
+			events.add(row(shown, "", "+ " + (targets.size() - shown) + " more on the site", "", ColorScheme.LIGHT_GRAY_COLOR, null));
+		}
+	}
+
+	/** Two short texts on one line, one at each end. */
+	private static JComponent ends(String left, String right)
+	{
+		JPanel line = new JPanel(new BorderLayout());
+		line.setOpaque(false);
+		line.setAlignmentX(LEFT_ALIGNMENT);
+		JLabel l = cell(left, ColorScheme.LIGHT_GRAY_COLOR, SwingConstants.LEFT);
+		JLabel r = cell(right, ColorScheme.LIGHT_GRAY_COLOR, SwingConstants.RIGHT);
+		l.setFont(FontManager.getRunescapeFont());
+		r.setFont(FontManager.getRunescapeFont());
+		line.add(l, BorderLayout.WEST);
+		line.add(r, BorderLayout.EAST);
+		line.setMaximumSize(new Dimension(Integer.MAX_VALUE, line.getPreferredSize().height));
+		return line;
+	}
+
+	private static JButton button(String text, Runnable onClick)
+	{
+		JButton button = new JButton(text);
+		button.setMargin(new Insets(0, 0, 0, 0));
+		button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+		button.addActionListener(e -> onClick.run());
+		return button;
 	}
 
 	/**
@@ -539,49 +677,6 @@ class OsrsEventsPanel extends PluginPanel
 		return "";
 	}
 
-	/**
-	 * The event's own row. The chevron on the left folds its targets in or
-	 * out; the rest of the row opens the event on the site. The right column
-	 * counts what is open.
-	 */
-	private JComponent eventRow(ApiModels.EventInfo event, int open, boolean expandedNow)
-	{
-		String type = "BINGO".equals(event.type) ? "Bingo" : "SNAKES_LADDERS".equals(event.type) ? "Board" : "Event";
-		// A finish outranks the open count: winning is the news.
-		String right = event.finish != null
-			? OsrsEventsPlugin.ordinal(event.finish.place) + (event.finish.provisional ? "?" : "")
-			: open + " open";
-		JPanel row = row(-1, expandedNow ? "▾" : "▸", String.valueOf(event.title), right,
-			event.finish != null ? GOLD : open > 0 ? ColorScheme.BRAND_ORANGE : ColorScheme.LIGHT_GRAY_COLOR, null);
-		row.setBackground(ColorScheme.MEDIUM_GRAY_COLOR);
-		BorderLayout layout = (BorderLayout) row.getLayout();
-		JLabel chevron = (JLabel) layout.getLayoutComponent(BorderLayout.WEST);
-		JLabel title = (JLabel) layout.getLayoutComponent(BorderLayout.CENTER);
-		title.setFont(FontManager.getRunescapeBoldFont());
-		chevron.setForeground(Color.WHITE);
-
-		chevron.setToolTipText(expandedNow ? "Hide what is open" : "Show what is open");
-		chevron.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-		chevron.addMouseListener(hover(row, () ->
-		{
-			if (!expanded.remove(event.id))
-			{
-				expanded.add(event.id);
-			}
-			renderEvents();
-		}));
-
-		String tooltip = type + ", " + open + " open";
-		if (event.finish != null)
-		{
-			tooltip += " - " + (event.finish.team != null ? event.finish.team : "you") + " finished " + OsrsEventsPlugin.ordinal(event.finish.place)
-				+ (event.finish.provisional ? ", for now: claims ahead are still in review" : "");
-		}
-		linkRow(row, event.url, event.title, tooltip, ColorScheme.MEDIUM_GRAY_COLOR);
-
-		return row;
-	}
-
 	private static MouseAdapter hover(JPanel row, Runnable onClick)
 	{
 		return hover(row, onClick, ColorScheme.MEDIUM_GRAY_COLOR);
@@ -610,6 +705,15 @@ class OsrsEventsPanel extends PluginPanel
 				row.setBackground(background);
 			}
 		};
+	}
+
+	private static JComponent sectionTitle(String text)
+	{
+		JPanel title = header(text, "", "");
+		JLabel label = (JLabel) ((BorderLayout) title.getLayout()).getLayoutComponent(BorderLayout.WEST);
+		label.setPreferredSize(null);
+		label.setForeground(Color.WHITE);
+		return title;
 	}
 
 	/** The column titles above a table. */

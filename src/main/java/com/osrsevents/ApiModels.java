@@ -109,6 +109,35 @@ final class ApiModels
 		Finish finish;
 		/** Set once the current tile of a snakes and ladders board is done. Null otherwise, and from a server that predates it. */
 		Roll roll;
+		/** Null for a player without a team on a team event, and from a server that predates it. */
+		Standing standing;
+		/** The tile the account (or its team) stands on. Null for bingo, and wherever standing is. */
+		Tile tile;
+	}
+
+	/** How the account (or its team) is doing, as the event page ranks it. */
+	static class Standing
+	{
+		/** Squares done, or the number of the tile. */
+		int at;
+		int of;
+		/** Claims waiting for a host. */
+		int pending;
+		/** Null while there is nothing to rank. */
+		Integer rank;
+		int entrants;
+	}
+
+	static class Tile
+	{
+		/** Null for a tile without a task. */
+		String label;
+		/** open, pending, rejected or done. */
+		String state;
+		int progress;
+		int required;
+		/** Whether the plugin can complete it; if not, it is claimed on the site. */
+		boolean automatic;
 	}
 
 	/** The account (or its team) is done on its tile and can move on. */
