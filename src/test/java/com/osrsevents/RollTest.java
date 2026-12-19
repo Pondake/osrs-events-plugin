@@ -9,7 +9,7 @@ import org.junit.Test;
 
 public class RollTest
 {
-	private final Map<String, Integer> announced = new HashMap<>();
+	private final Map<String, String> announced = new HashMap<>();
 
 	private int newRolls(String roll)
 	{
@@ -23,11 +23,19 @@ public class RollTest
 	public void aTurnIsAnnouncedOnce()
 	{
 		assertEquals(0, newRolls("null"));
-		assertEquals(1, newRolls("{\"turn\":2,\"team\":false}"));
-		assertEquals(0, newRolls("{\"turn\":2,\"team\":false}"));
+		assertEquals(1, newRolls("{\"turn\":2,\"team\":false,\"allowed\":true}"));
+		assertEquals(0, newRolls("{\"turn\":2,\"team\":false,\"allowed\":true}"));
 		assertEquals(0, newRolls("null"));
-		assertEquals(0, newRolls("{\"turn\":2,\"team\":false}"));
-		assertEquals(1, newRolls("{\"turn\":3,\"team\":true}"));
+		assertEquals(0, newRolls("{\"turn\":2,\"team\":false,\"allowed\":true}"));
+		assertEquals(1, newRolls("{\"turn\":3,\"team\":true,\"allowed\":true}"));
+	}
+
+	@Test
+	public void aSpentDailyLimitIsSaidOnceAndTheNextDayIsNews()
+	{
+		assertEquals(1, newRolls("{\"turn\":2,\"team\":false,\"allowed\":false}"));
+		assertEquals(0, newRolls("{\"turn\":2,\"team\":false,\"allowed\":false}"));
+		assertEquals(1, newRolls("{\"turn\":2,\"team\":false,\"allowed\":true}"));
 	}
 
 	@Test

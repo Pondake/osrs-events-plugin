@@ -107,16 +107,18 @@ final class ApiModels
 		List<Target> targets;
 		/** The account's (or its team's) finish, null when it has not finished. */
 		Finish finish;
-		/** Set while the dice may be rolled on a snakes and ladders board. Null otherwise, and from a server that predates it. */
+		/** Set once the current tile of a snakes and ladders board is done. Null otherwise, and from a server that predates it. */
 		Roll roll;
 	}
 
-	/** The account (or its team) may roll the dice. */
+	/** The account (or its team) is done on its tile and can move on. */
 	static class Roll
 	{
 		/** Goes up with every move, so one turn is announced once. */
 		int turn;
 		boolean team;
+		/** False when only the daily limit is in the way. */
+		boolean allowed;
 	}
 
 	/** A place on an event's podium. */

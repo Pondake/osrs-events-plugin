@@ -109,7 +109,7 @@ public interface OsrsEventsConfig extends Config
 	@ConfigItem(
 		keyName = "chatClaims",
 		name = "Claims",
-		description = "Say in chat when a drop or kill claims a square or tile, and when you may roll the dice",
+		description = "Say in chat when a drop or kill claims a square or tile, and whether you may roll the dice after it",
 		section = CHAT,
 		position = 22
 	)

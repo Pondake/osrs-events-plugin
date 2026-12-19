@@ -148,8 +148,8 @@ public class OsrsEventsPlugin extends Plugin
 	private boolean connectPending;
 	private final Set<String> seenVerdicts = new HashSet<>();
 	private boolean verdictsSeeded;
-	/** The turn each board was last announced for, by event id. Null until the first answer. */
-	private volatile Map<String, Integer> announcedRolls;
+	/** What was last said about rolling on each board (turn and whether it is allowed), by event id. Null until the first answer. */
+	private volatile Map<String, String> announcedRolls;
 	private PetMessage petPending;
 	private int petTick;
 	private Map<Integer, Integer> inventory = Collections.emptyMap();
@@ -812,11 +812,11 @@ public class OsrsEventsPlugin extends Plugin
 		verdictsSeeded = true;
 	}
 
-	/** The first list after a start is only remembered, like the verdicts: the news is that a roll became possible. */
+	/** The first list after a start is only remembered, like the verdicts: the news is what changed. */
 	private void announceRolls(List<ApiModels.EventInfo> events)
 	{
-		Map<String, Integer> before = announcedRolls;
-		Map<String, Integer> now = before == null ? new HashMap<>() : new HashMap<>(before);
+		Map<String, String> before = announcedRolls;
+		Map<String, String> now = before == null ? new HashMap<>() : new HashMap<>(before);
 		for (ApiModels.EventInfo event : newRolls(events, now))
 		{
 			if (before != null && config.chatClaims())
@@ -827,8 +827,8 @@ public class OsrsEventsPlugin extends Plugin
 		announcedRolls = now;
 	}
 
-	/** The events that may be rolled on for a turn not in `announced` yet, which it is then added to. */
-	static List<ApiModels.EventInfo> newRolls(List<ApiModels.EventInfo> events, Map<String, Integer> announced)
+	/** The events whose turn, or whether it may be rolled, is not in `announced` yet. It is then added. */
+	static List<ApiModels.EventInfo> newRolls(List<ApiModels.EventInfo> events, Map<String, String> announced)
 	{
 		if (events == null)
 		{
@@ -837,12 +837,25 @@ public class OsrsEventsPlugin extends Plugin
 
 		return events.stream()
 			.filter(event -> event.roll != null && event.id != null)
-			.filter(event -> !Integer.valueOf(event.roll.turn).equals(announced.put(event.id, event.roll.turn)))
+			.filter(event ->
+			{
+				String state = event.roll.turn + ":" + event.roll.allowed;
+				return !state.equals(announced.put(event.id, state));
+			})
 			.collect(Collectors.toList());
 	}
 
 	private void announceRoll(ApiModels.EventInfo event)
 	{
+		if (!event.roll.allowed)
+		{
+			chat(line()
+				.append(ChatColorType.NORMAL).append(event.roll.team ? "Your team has no rolls left today in " : "You have no rolls left today in ")
+				.append(config.accent(), String.valueOf(event.title))
+				.append(ChatColorType.NORMAL).append(". The next roll is after 00:00 UTC."));
+			return;
+		}
+
 		ChatMessageBuilder message = line()
 			.append(ChatColorType.NORMAL).append(event.roll.team ? "Your team may roll the dice in " : "You may roll the dice in ")
 			.append(config.accent(), String.valueOf(event.title))
