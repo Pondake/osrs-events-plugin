@@ -36,15 +36,19 @@ import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
 import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Graphics2D;
 import net.runelite.client.chat.ChatColorType;
 import net.runelite.client.chat.ChatMessageBuilder;
 import net.runelite.client.chat.ChatMessageManager;
 import net.runelite.client.chat.QueuedMessage;
 import net.runelite.client.config.ConfigManager;
 import net.runelite.client.config.RuneLiteConfig;
+import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
 import net.runelite.client.events.NpcLootReceived;
+import net.runelite.client.events.OverlayMenuClicked;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.game.ItemStack;
 import net.runelite.client.plugins.Plugin;
@@ -53,6 +57,8 @@ import net.runelite.client.plugins.loottracker.LootReceived;
 import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.NavigationButton;
+import net.runelite.client.ui.overlay.Overlay;
+import net.runelite.client.ui.overlay.OverlayMenuEntry;
 import net.runelite.client.util.ColorUtil;
 import net.runelite.client.util.ImageUtil;
 import net.runelite.client.util.LinkBrowser;
@@ -113,6 +119,9 @@ public class OsrsEventsPlugin extends Plugin
 	@Inject
 	private ClientToolbar clientToolbar;
 
+	@Inject
+	private EventBus eventBus;
+
 	private OsrsEventsPanel panel;
 	private NavigationButton navButton;
 
@@ -159,7 +168,7 @@ public class OsrsEventsPlugin extends Plugin
 	@Override
 	protected void startUp()
 	{
-		panel = new OsrsEventsPanel(this::checkConnection);
+		panel = new OsrsEventsPanel(this::checkConnection, this::openPluginCode);
 		navButton = NavigationButton.builder()
 			.tooltip("OSRS Events")
 			.icon(ImageUtil.loadImageResource(getClass(), "panel.png"))
@@ -274,19 +283,27 @@ public class OsrsEventsPlugin extends Plugin
 	{
 		if (!config.enabled())
 		{
-			panel.setStatus("Send completions is off. Turn it on in the plugin settings.", false);
+			panel.setStatus(OsrsEventsPanel.State.SETUP, "Not sending", "Turn on Send completions in the plugin settings.");
 		}
 		else if (!api.isConfigured())
 		{
-			panel.setStatus(notConfigured(), false, "Create a plugin code", SiteLink.PLUGIN_CODE.url(config.serverUrl()));
+			String url = SiteLink.PLUGIN_CODE.url(config.serverUrl());
+			if (url == null)
+			{
+				panel.setStatus(OsrsEventsPanel.State.ERROR, "Server address is wrong", "Check the Server in the plugin settings. It must start with https://.");
+			}
+			else
+			{
+				panel.setStatus(OsrsEventsPanel.State.SETUP, "No plugin code yet", "Create one on the site, then paste it in the settings that open here.", "Create a plugin code", url);
+			}
 		}
 		else if (client.getGameState() != GameState.LOGGED_IN)
 		{
-			panel.setStatus("Log in to the game to connect.", null);
+			panel.setStatus(OsrsEventsPanel.State.WAITING, "Not connected yet", "Log in to the game to connect.");
 		}
 		else
 		{
-			panel.setStatus("Connecting…", true);
+			panel.setStatus(OsrsEventsPanel.State.WAITING, "Connecting…", "");
 		}
 	}
 
@@ -713,7 +730,7 @@ public class OsrsEventsPlugin extends Plugin
 				watch = events == null || events.watch == null ? Collections.emptySet() : new HashSet<>(events.watch);
 				characters = charactersOf(events);
 				log.debug("osrs-events watching {} names", watch.size());
-				panel.setStatus("Connected to " + config.serverUrl().trim() + ".", true);
+				panel.setStatus(OsrsEventsPanel.State.OK, "Connected", config.serverUrl().trim().replaceFirst("^https?://", ""));
 				panel.setEvents(events == null ? null : events.events, events == null ? null : events.otherEvents);
 				panel.setRaces(events == null ? null : events.races, events == null ? null : events.otherEvents);
 				if (events != null)
@@ -733,9 +750,10 @@ public class OsrsEventsPlugin extends Plugin
 			panel.setRaces(null, null);
 			if (status != 401)
 			{
-				panel.setStatus(status == 404 ? "The plugin is switched off on " + config.serverUrl().trim() + "."
-					: status == -1 ? "No answer from " + config.serverUrl().trim() + "."
-					: "The server answered " + status + ".", false);
+				panel.setStatus(OsrsEventsPanel.State.ERROR, "Not connected",
+					status == 404 ? "The plugin is switched off on " + config.serverUrl().trim() + "."
+						: status == -1 ? "No answer from " + config.serverUrl().trim() + "."
+						: "The server answered " + status + ".");
 			}
 
 			if (announce)
@@ -1089,7 +1107,7 @@ public class OsrsEventsPlugin extends Plugin
 		if (status == 401)
 		{
 			rejected = true;
-			panel.setStatus("The plugin code was not recognised.", false, "Create a new code", SiteLink.PLUGIN_CODE.url(config.serverUrl()));
+			panel.setStatus(OsrsEventsPanel.State.ERROR, "Plugin code not recognised", "Create a new one on the site, then paste it in the settings that open here.", "Create a new code", SiteLink.PLUGIN_CODE.url(config.serverUrl()));
 			chat("Plugin code not recognised. Create a new one at " + SiteLink.PLUGIN_CODE.url(config.serverUrl()) + " and paste it in the plugin settings.");
 		}
 	}
@@ -1223,8 +1241,37 @@ public class OsrsEventsPlugin extends Plugin
 				.setOption("Open")
 				.setTarget(ColorUtil.wrapWithColorTag("OSRS Events settings", config.accent()))
 				.setType(MenuAction.RUNELITE)
-				.onClick(e -> LinkBrowser.browse(url));
+				.onClick(e ->
+				{
+					if (url.equals(SiteLink.PLUGIN_CODE.url(config.serverUrl())))
+					{
+						openPluginCode(url);
+					}
+					else
+					{
+						LinkBrowser.browse(url);
+					}
+				});
 		}
+	}
+
+	/** Opens the page that makes a code, and our settings in the sidebar so the code can be pasted straight away. */
+	private void openPluginCode(String url)
+	{
+		LinkBrowser.browse(url);
+
+		// A plugin cannot open its settings directly. The Configure entry on an
+		// overlay does, and it only looks at which plugin the overlay is from,
+		// so this one is never drawn.
+		Overlay ours = new Overlay(this)
+		{
+			@Override
+			public Dimension render(Graphics2D graphics)
+			{
+				return null;
+			}
+		};
+		eventBus.post(new OverlayMenuClicked(new OverlayMenuEntry(MenuAction.RUNELITE_OVERLAY_CONFIG, null, null), ours));
 	}
 
 	private String linkUnderMouse()

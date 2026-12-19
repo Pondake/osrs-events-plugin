@@ -17,6 +17,7 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.Deque;
 import java.util.List;
+import java.util.function.Consumer;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -45,8 +46,12 @@ class OsrsEventsPanel extends PluginPanel
 	private static final int RIGHT_COLUMN = 64;
 	/** A place on a podium. */
 	static final Color GOLD = new Color(0xE8B923);
-	private static final int ROW_HEIGHT = 22;
-	private static final int TEXT_WIDTH = 190;
+	private static final int ROW_HEIGHT = 26;
+	/** The gap RuneLite's own info and profile panels keep between blocks. */
+	private static final int GAP = 10;
+	private static final int BUTTON_HEIGHT = 30;
+	/** Swing scales a CSS px by 1.3, so this is 195 of the 205 pixels inside the padding. */
+	private static final int TEXT_WIDTH = 150;
 	private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
 
 	/** One reported thing in the Recent table. */
@@ -69,10 +74,11 @@ class OsrsEventsPanel extends PluginPanel
 	}
 
 	private final JLabel status = wrapped("Starting…", Color.WHITE);
+	private final JLabel statusDetail = wrapped("", ColorScheme.LIGHT_GRAY_COLOR);
 	private final JLabel character = wrapped("Not logged in", Color.WHITE);
 	private final JLabel characterDetail = wrapped("", ColorScheme.LIGHT_GRAY_COLOR);
-	private final JButton statusLink = linkButton();
-	private final JButton characterLink = linkButton();
+	private final JButton statusLink;
+	private final JButton characterLink = linkButton(LinkBrowser::browse);
 	private final JPanel events = column();
 	private final JPanel recent = column();
 	private final JPanel races = column();
@@ -83,8 +89,10 @@ class OsrsEventsPanel extends PluginPanel
 	private List<ApiModels.EventInfo> shownEvents;
 	private List<ApiModels.OtherEvent> shownOthers;
 
-	OsrsEventsPanel(Runnable checkConnection)
+	/** @param openPluginCode what the button under the status does with its page */
+	OsrsEventsPanel(Runnable checkConnection, Consumer<String> openPluginCode)
 	{
+		statusLink = linkButton(openPluginCode);
 		setLayout(new BorderLayout());
 		setBorder(new EmptyBorder(0, 0, 10, 0));
 		setBackground(ColorScheme.DARK_GRAY_COLOR);
@@ -92,59 +100,80 @@ class OsrsEventsPanel extends PluginPanel
 		JPanel content = column();
 
 		JPanel top = column();
-		top.setBorder(new EmptyBorder(10, 10, 6, 10));
+		top.setBorder(new EmptyBorder(GAP, GAP, GAP, GAP));
+		status.setFont(FontManager.getRunescapeBoldFont());
 		top.add(status);
-		top.add(spacer(6));
+		top.add(spacer(4));
+		top.add(statusDetail);
+		top.add(spaced(statusLink));
 		JButton check = new JButton("Check connection");
 		check.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 		check.addActionListener(e -> checkConnection.run());
-		check.setAlignmentX(LEFT_ALIGNMENT);
-		check.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
-		top.add(check);
-		top.add(statusLink);
+		top.add(spaced(check));
 		content.add(top);
 
 		JPanel who = column();
 		who.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-		who.setBorder(new EmptyBorder(8, 10, 8, 10));
+		who.setBorder(new EmptyBorder(GAP, GAP, GAP, GAP));
 		character.setFont(FontManager.getRunescapeBoldFont());
 		who.add(character);
+		who.add(spacer(4));
 		who.add(characterDetail);
-		who.add(characterLink);
+		who.add(spaced(characterLink));
 		content.add(who);
 
-		content.add(spacer(10));
+		content.add(spacer(GAP));
 		content.add(header("#", "Events", "Open"));
 		content.add(events);
 
-		raceSection.add(spacer(10));
+		raceSection.add(spacer(GAP));
 		raceSection.add(header("Rank", "Races", "Gained"));
 		raceSection.add(races);
 		raceSection.setVisible(false);
 		content.add(raceSection);
 
-		content.add(spacer(10));
+		content.add(spacer(GAP));
 		content.add(header("Time", "Recent", "Result"));
 		content.add(recent);
 
 		add(content, BorderLayout.NORTH);
+		showLink(statusLink, null, null);
+		showLink(characterLink, null, null);
 		setEvents(null, null);
 		renderRecent();
 	}
 
-	/** @param ok green when true, red when false, grey when null: nothing wrong, nothing to do yet */
-	void setStatus(String text, Boolean ok)
+	/** How the status stands. Only the dot takes the colour; the text stays readable. */
+	enum State
 	{
-		setStatus(text, ok, null, null);
+		OK(ColorScheme.PROGRESS_COMPLETE_COLOR),
+		WAITING(ColorScheme.LIGHT_GRAY_COLOR),
+		/** The player still has to set something; nothing is broken. */
+		SETUP(ColorScheme.BRAND_ORANGE),
+		ERROR(ColorScheme.PROGRESS_ERROR_COLOR);
+
+		final Color colour;
+
+		State(Color colour)
+		{
+			this.colour = colour;
+		}
+	}
+
+	void setStatus(State state, String title, String detail)
+	{
+		setStatus(state, title, detail, null, null);
 	}
 
 	/** @param url the page that fixes it, behind a button labelled link; null for no button */
-	void setStatus(String text, Boolean ok, String link, String url)
+	void setStatus(State state, String title, String detail, String link, String url)
 	{
 		SwingUtilities.invokeLater(() ->
 		{
-			status.setText(html("● " + text));
-			status.setForeground(ok == null ? ColorScheme.LIGHT_GRAY_COLOR : ok ? ColorScheme.PROGRESS_COMPLETE_COLOR : ColorScheme.PROGRESS_ERROR_COLOR);
+			String dot = String.format("<font color='#%06x'>●</font> ", state.colour.getRGB() & 0xFFFFFF);
+			status.setText(page(dot + escape(title)));
+			statusDetail.setText(html(detail));
+			statusDetail.setVisible(!detail.isEmpty());
 			showLink(statusLink, link, url);
 		});
 	}
@@ -166,15 +195,25 @@ class OsrsEventsPanel extends PluginPanel
 		});
 	}
 
-	private static JButton linkButton()
+	private static JButton linkButton(Consumer<String> open)
 	{
 		JButton button = new JButton();
 		button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-		button.setAlignmentX(LEFT_ALIGNMENT);
-		button.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
-		button.addActionListener(e -> LinkBrowser.browse(button.getActionCommand()));
-		button.setVisible(false);
+		button.addActionListener(e -> open.accept(button.getActionCommand()));
 		return button;
+	}
+
+	/** A full-width button with the gap above it, so hiding the two together leaves no hole. */
+	private static JPanel spaced(JButton button)
+	{
+		button.setPreferredSize(new Dimension(0, BUTTON_HEIGHT));
+		JPanel slot = new JPanel(new BorderLayout());
+		slot.setOpaque(false);
+		slot.setAlignmentX(LEFT_ALIGNMENT);
+		slot.setBorder(new EmptyBorder(GAP, 0, 0, 0));
+		slot.setMaximumSize(new Dimension(Integer.MAX_VALUE, BUTTON_HEIGHT + GAP));
+		slot.add(button);
+		return slot;
 	}
 
 	private static void showLink(JButton button, String text, String url)
@@ -182,7 +221,7 @@ class OsrsEventsPanel extends PluginPanel
 		button.setText(text);
 		button.setActionCommand(url);
 		button.setToolTipText(url);
-		button.setVisible(url != null);
+		button.getParent().setVisible(url != null);
 	}
 
 	/** @param others events that are not running; the races among them go to the race table */
@@ -210,7 +249,7 @@ class OsrsEventsPanel extends PluginPanel
 		boolean anyOther = shownOthers != null && shownOthers.stream().anyMatch(o -> !o.isRace());
 		if ((list == null || list.isEmpty()) && !anyOther)
 		{
-			events.add(row(0, "", "Not in any running bingo or board", "", ColorScheme.LIGHT_GRAY_COLOR, null));
+			events.add(row(0, "", "No running bingo or board", "", ColorScheme.LIGHT_GRAY_COLOR, null));
 		}
 		else if (list != null)
 		{
@@ -586,7 +625,8 @@ class OsrsEventsPanel extends PluginPanel
 		l.setPreferredSize(new Dimension(LEFT_COLUMN, ROW_HEIGHT));
 		JLabel c = cell(centre, Color.WHITE, SwingConstants.LEFT);
 		JLabel r = cell(right, rightColour, SwingConstants.RIGHT);
-		r.setPreferredSize(new Dimension(RIGHT_COLUMN, ROW_HEIGHT));
+		// An empty value gives its room to the text instead of cutting it off.
+		r.setPreferredSize(new Dimension(right == null || right.isEmpty() ? 0 : RIGHT_COLUMN, ROW_HEIGHT));
 
 		row.add(l, BorderLayout.WEST);
 		row.add(c, BorderLayout.CENTER);
@@ -630,16 +670,25 @@ class OsrsEventsPanel extends PluginPanel
 	private static JLabel wrapped(String text, Color colour)
 	{
 		JLabel label = new JLabel(html(text));
-		label.setFont(FontManager.getRunescapeSmallFont());
+		label.setFont(FontManager.getRunescapeFont());
 		label.setForeground(colour);
 		label.setAlignmentX(LEFT_ALIGNMENT);
 		return label;
 	}
 
-	/** A fixed width makes a Swing label wrap instead of widening the sidebar. */
 	private static String html(String text)
 	{
-		String escaped = text == null ? "" : text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
-		return "<html><body style='width: " + TEXT_WIDTH + "px'>" + escaped + "</body></html>";
+		return page(escape(text));
+	}
+
+	private static String escape(String text)
+	{
+		return text == null ? "" : text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+	}
+
+	/** A fixed width makes a Swing label wrap instead of widening the sidebar. */
+	private static String page(String markup)
+	{
+		return "<html><body style='width: " + TEXT_WIDTH + "px'>" + markup + "</body></html>";
 	}
 }
