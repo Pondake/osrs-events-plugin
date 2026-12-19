@@ -3,6 +3,9 @@ package com.osrsevents;
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
 import java.io.IOException;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -36,6 +39,13 @@ class OsrsEventsApi
 	{
 		void done(int status, String body);
 	}
+
+	/**
+	 * Failures the site cannot have counted itself, keyed "endpoint:status":
+	 * no answer at all (-1), or a 502/503/504 from in front of it. Sent along
+	 * with the next request so they show up in the site's admin.
+	 */
+	private final Map<String, Integer> unseenFailures = new ConcurrentHashMap<>();
 
 	@Inject
 	private OkHttpClient http;
@@ -71,7 +81,7 @@ class OsrsEventsApi
 		{
 			return;
 		}
-		send(request.newBuilder().get().build(), result);
+		send(request.newBuilder().get().build(), "events", result);
 	}
 
 	void postCompletion(ApiModels.Completion completion, Result result)
@@ -82,7 +92,7 @@ class OsrsEventsApi
 			result.done(-1, null);
 			return;
 		}
-		send(request.newBuilder().post(RequestBody.create(JSON, gson.toJson(completion))).build(), result);
+		send(request.newBuilder().post(RequestBody.create(JSON, gson.toJson(completion))).build(), "completions", result);
 	}
 
 	void postIdentity(ApiModels.Identity identity, Result result)
@@ -93,7 +103,7 @@ class OsrsEventsApi
 			result.done(-1, null);
 			return;
 		}
-		send(request.newBuilder().post(RequestBody.create(JSON, gson.toJson(identity))).build(), result);
+		send(request.newBuilder().post(RequestBody.create(JSON, gson.toJson(identity))).build(), "identity", result);
 	}
 
 	<T> T parse(String body, Class<T> type)
@@ -140,20 +150,30 @@ class OsrsEventsApi
 			.build();
 	}
 
-	private void send(Request request, Result result)
+	private void send(Request request, String endpoint, Result result)
 	{
-		http.newCall(request).enqueue(new Callback()
+		Map<String, Integer> carried = drainFailures();
+		Request withFailures = carried.isEmpty() ? request
+			: request.newBuilder().header("X-Plugin-Failures", failuresHeader(carried)).build();
+
+		http.newCall(withFailures).enqueue(new Callback()
 		{
 			@Override
 			public void onFailure(Call call, IOException e)
 			{
 				log.debug("osrs-events request failed", e);
+				unseen(carried, endpoint, -1);
 				result.done(-1, null);
 			}
 
 			@Override
 			public void onResponse(Call call, Response response)
 			{
+				if (unseenBySite(response.code()))
+				{
+					unseen(carried, endpoint, response.code());
+				}
+
 				try (ResponseBody body = response.body())
 				{
 					result.done(response.code(), body == null ? null : body.string());
@@ -165,5 +185,51 @@ class OsrsEventsApi
 				}
 			}
 		});
+	}
+
+	static boolean unseenBySite(int status)
+	{
+		return status == -1 || status == 502 || status == 503 || status == 504;
+	}
+
+	/** "completions:504:2,events:-1:1", in a stable order. */
+	static String failuresHeader(Map<String, Integer> failures)
+	{
+		StringBuilder header = new StringBuilder();
+		new TreeMap<>(failures).forEach((key, count) ->
+		{
+			if (header.length() > 0)
+			{
+				header.append(',');
+			}
+			header.append(key).append(':').append(count);
+		});
+		return header.toString();
+	}
+
+	/** The carried failures did not arrive either, so they go back, plus this one. */
+	private void unseen(Map<String, Integer> carried, String endpoint, int status)
+	{
+		carried.forEach(this::countFailure);
+		countFailure(endpoint + ":" + status, 1);
+	}
+
+	private void countFailure(String key, int count)
+	{
+		unseenFailures.merge(key, count, (a, b) -> Math.min(a + b, 1000));
+	}
+
+	private Map<String, Integer> drainFailures()
+	{
+		Map<String, Integer> drained = new TreeMap<>();
+		for (String key : unseenFailures.keySet())
+		{
+			Integer count = unseenFailures.remove(key);
+			if (count != null)
+			{
+				drained.put(key, count);
+			}
+		}
+		return drained;
 	}
 }

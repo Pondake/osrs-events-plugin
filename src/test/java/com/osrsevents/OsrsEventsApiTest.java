@@ -8,6 +8,8 @@ import com.google.gson.Gson;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Properties;
 import org.junit.Test;
 
@@ -23,6 +25,28 @@ public class OsrsEventsApiTest
 		}
 
 		assertEquals(properties.getProperty("version"), OsrsEventsApi.VERSION);
+	}
+
+	@Test
+	public void reportsOnlyFailuresTheSiteCannotHaveSeen()
+	{
+		assertTrue(OsrsEventsApi.unseenBySite(-1));
+		assertTrue(OsrsEventsApi.unseenBySite(502));
+		assertTrue(OsrsEventsApi.unseenBySite(503));
+		assertTrue(OsrsEventsApi.unseenBySite(504));
+		assertFalse(OsrsEventsApi.unseenBySite(500));
+		assertFalse(OsrsEventsApi.unseenBySite(429));
+		assertFalse(OsrsEventsApi.unseenBySite(200));
+	}
+
+	@Test
+	public void writesTheFailuresHeaderInAStableOrder()
+	{
+		Map<String, Integer> failures = new HashMap<>();
+		failures.put("events:-1", 1);
+		failures.put("completions:504", 2);
+
+		assertEquals("completions:504:2,events:-1:1", OsrsEventsApi.failuresHeader(failures));
 	}
 
 	@Test
