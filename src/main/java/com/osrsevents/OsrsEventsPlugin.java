@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import javax.inject.Inject;
@@ -63,6 +64,7 @@ import net.runelite.client.ui.overlay.OverlayMenuEntry;
 import net.runelite.client.util.ColorUtil;
 import net.runelite.client.util.ImageUtil;
 import net.runelite.client.util.LinkBrowser;
+import net.runelite.client.util.Text;
 import net.runelite.http.api.loottracker.LootRecordType;
 
 @Slf4j
@@ -146,6 +148,8 @@ public class OsrsEventsPlugin extends Plugin
 	private boolean connectPending;
 	private final Set<String> seenVerdicts = new HashSet<>();
 	private boolean verdictsSeeded;
+	/** The turn each board was last announced for, by event id. Null until the first answer. */
+	private volatile Map<String, Integer> announcedRolls;
 	private PetMessage petPending;
 	private int petTick;
 	private Map<Integer, Integer> inventory = Collections.emptyMap();
@@ -153,6 +157,8 @@ public class OsrsEventsPlugin extends Plugin
 	private int inventoryAddedTick = -1;
 	/** Whether a line with one of our links was sent to chat; until then there is nothing to look for under the mouse. */
 	private volatile boolean linkInChat;
+	/** The board each "you may roll" line opens, by the line as the chatbox shows it. */
+	private final Map<String, String> boardLinks = new ConcurrentHashMap<>();
 
 	@Override
 	protected void startUp()
@@ -189,6 +195,8 @@ public class OsrsEventsPlugin extends Plugin
 		activityTicks.clear();
 		activityCounts.clear();
 		verdictsSeeded = false;
+		announcedRolls = null;
+		boardLinks.clear();
 		petPending = null;
 		inventory = Collections.emptyMap();
 		inventoryAdded = Collections.emptyList();
@@ -731,6 +739,7 @@ public class OsrsEventsPlugin extends Plugin
 				if (events != null)
 				{
 					announceVerdicts(events.reviews);
+					announceRolls(events.events);
 					identify(events, announce);
 				}
 				return;
@@ -801,6 +810,52 @@ public class OsrsEventsPlugin extends Plugin
 		}
 
 		verdictsSeeded = true;
+	}
+
+	/** The first list after a start is only remembered, like the verdicts: the news is that a roll became possible. */
+	private void announceRolls(List<ApiModels.EventInfo> events)
+	{
+		Map<String, Integer> before = announcedRolls;
+		Map<String, Integer> now = before == null ? new HashMap<>() : new HashMap<>(before);
+		for (ApiModels.EventInfo event : newRolls(events, now))
+		{
+			if (before != null && config.chatClaims())
+			{
+				announceRoll(event);
+			}
+		}
+		announcedRolls = now;
+	}
+
+	/** The events that may be rolled on for a turn not in `announced` yet, which it is then added to. */
+	static List<ApiModels.EventInfo> newRolls(List<ApiModels.EventInfo> events, Map<String, Integer> announced)
+	{
+		if (events == null)
+		{
+			return Collections.emptyList();
+		}
+
+		return events.stream()
+			.filter(event -> event.roll != null && event.id != null)
+			.filter(event -> !Integer.valueOf(event.roll.turn).equals(announced.put(event.id, event.roll.turn)))
+			.collect(Collectors.toList());
+	}
+
+	private void announceRoll(ApiModels.EventInfo event)
+	{
+		ChatMessageBuilder message = line()
+			.append(ChatColorType.NORMAL).append(event.roll.team ? "Your team may roll the dice in " : "You may roll the dice in ")
+			.append(config.accent(), String.valueOf(event.title))
+			.append(ChatColorType.NORMAL).append(".");
+
+		if (event.url != null && OsrsEventsApi.baseUrl(event.url) != null)
+		{
+			message.append(" ").append(config.accent(), "Click here to open the board.");
+			boardLinks.put(Text.removeTags(message.build()), event.url);
+			linkInChat = true;
+		}
+
+		chat(message);
 	}
 
 	/**
@@ -1271,9 +1326,10 @@ public class OsrsEventsPlugin extends Plugin
 		String url = linkUnderMouse();
 		if (url != null)
 		{
+			boolean board = boardLinks.containsValue(url);
 			client.createMenuEntry(-1)
 				.setOption("Open")
-				.setTarget(ColorUtil.wrapWithColorTag("OSRS Events settings", config.accent()))
+				.setTarget(ColorUtil.wrapWithColorTag(board ? "OSRS Events board" : "OSRS Events settings", config.accent()))
 				.setType(MenuAction.RUNELITE)
 				.onClick(e ->
 				{
@@ -1328,7 +1384,12 @@ public class OsrsEventsPlugin extends Plugin
 		{
 			if (line != null && !line.isHidden() && line.getBounds().contains(mouse.getX(), mouse.getY()))
 			{
-				String url = SiteLink.find(line.getText(), config.serverUrl());
+				String text = line.getText();
+				String url = boardLink(text);
+				if (url == null)
+				{
+					url = SiteLink.find(text, config.serverUrl());
+				}
 				if (url != null)
 				{
 					return url;
@@ -1336,6 +1397,25 @@ public class OsrsEventsPlugin extends Plugin
 			}
 		}
 
+		return null;
+	}
+
+	/** Contains, not equals: another plugin may put a timestamp in front of the line. */
+	private String boardLink(String text)
+	{
+		if (text == null || boardLinks.isEmpty())
+		{
+			return null;
+		}
+
+		String plain = Text.removeTags(text);
+		for (Map.Entry<String, String> link : boardLinks.entrySet())
+		{
+			if (plain.contains(link.getKey()))
+			{
+				return link.getValue();
+			}
+		}
 		return null;
 	}
 
