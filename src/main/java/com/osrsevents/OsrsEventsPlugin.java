@@ -2,6 +2,8 @@ package com.osrsevents;
 
 import com.google.inject.Provides;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
@@ -12,7 +14,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import javax.inject.Inject;
@@ -91,7 +92,6 @@ public class OsrsEventsPlugin extends Plugin
 	private static final int IDLE_CLIENT_TICKS = 15_000;
 	private static final int IDLE_REFRESH_SECONDS = 600;
 	private static final int RETRY_TICKS = 10;
-	private static final int MAX_ATTEMPTS = 30;
 	/** The follower or the inventory item shows up a tick or two after the pet message. */
 	private static final int PET_WAIT_TICKS = 5;
 
@@ -126,7 +126,7 @@ public class OsrsEventsPlugin extends Plugin
 	private NavigationButton navButton;
 
 	private volatile Set<String> watch = Collections.emptySet();
-	private final ConcurrentLinkedDeque<Pending> queue = new ConcurrentLinkedDeque<>();
+	private final Outbox outbox = new Outbox();
 	private final AtomicBoolean sending = new AtomicBoolean();
 	private volatile boolean rejected;
 	/** The OSRS characters on the site account, main first, from the last answer. Empty until known or when the account has none. */
@@ -154,21 +154,10 @@ public class OsrsEventsPlugin extends Plugin
 	/** Whether a line with one of our links was sent to chat; until then there is nothing to look for under the mouse. */
 	private volatile boolean linkInChat;
 
-	private static final class Pending
-	{
-		final ApiModels.Completion completion;
-		int attempts;
-
-		Pending(ApiModels.Completion completion)
-		{
-			this.completion = completion;
-		}
-	}
-
 	@Override
 	protected void startUp()
 	{
-		panel = new OsrsEventsPanel(this::checkConnection, this::openPluginCode);
+		panel = new OsrsEventsPanel(this::checkConnection, this::openPluginCode, this::retryHeld);
 		navButton = NavigationButton.builder()
 			.tooltip("OSRS Events")
 			.icon(ImageUtil.loadImageResource(getClass(), "panel.png"))
@@ -193,7 +182,7 @@ public class OsrsEventsPlugin extends Plugin
 	{
 		clientToolbar.removeNavigation(navButton);
 		watch = Collections.emptySet();
-		queue.clear();
+		outbox.clear();
 		seenVerdicts.clear();
 		killCounts.clear();
 		killCountTicks.clear();
@@ -362,6 +351,7 @@ public class OsrsEventsPlugin extends Plugin
 			retryTicks = 0;
 			sendNext();
 		}
+		expireOutbox();
 	}
 
 	/**
@@ -693,15 +683,16 @@ public class OsrsEventsPlugin extends Plugin
 			return;
 		}
 
-		queue.add(new Pending(new ApiModels.Completion(
+		Instant now = Instant.now();
+		outbox.add(new Outbox.Pending(new ApiModels.Completion(
 			UUID.randomUUID().toString(),
 			kind,
 			name,
 			Math.max(quantity, 1),
 			local.getName(),
-			Instant.now().toString(),
+			now.toString(),
 			context
-		)));
+		), now));
 		sendNext();
 	}
 
@@ -731,6 +722,10 @@ public class OsrsEventsPlugin extends Plugin
 				characters = charactersOf(events);
 				log.debug("osrs-events watching {} names", watch.size());
 				panel.setStatus(OsrsEventsPanel.State.OK, "Connected", config.serverUrl().trim().replaceFirst("^https?://", ""));
+				if (outbox.held() > 0)
+				{
+					retryHeld();
+				}
 				panel.setEvents(events == null ? null : events.events, events == null ? null : events.otherEvents);
 				panel.setRaces(events == null ? null : events.races, events == null ? null : events.otherEvents);
 				if (events != null)
@@ -1036,12 +1031,12 @@ public class OsrsEventsPlugin extends Plugin
 
 	private void sendNext()
 	{
-		if (!config.enabled() || rejected || !api.isConfigured() || queue.isEmpty() || !sending.compareAndSet(false, true))
+		if (!config.enabled() || rejected || !api.isConfigured() || outbox.isEmpty() || !sending.compareAndSet(false, true))
 		{
 			return;
 		}
 
-		Pending pending = queue.poll();
+		Outbox.Pending pending = outbox.next();
 		if (pending == null)
 		{
 			sending.set(false);
@@ -1086,10 +1081,17 @@ public class OsrsEventsPlugin extends Plugin
 			{
 				api.message(body, this::chat);
 			}
-			else if (++pending.attempts < MAX_ATTEMPTS)
+			else
 			{
-				// No answer, rate limited or a server error: keep the same client_event_id and try again later.
-				queue.addFirst(pending);
+				// No answer, rate limited or a server error (a deploy answers 503): same client_event_id, so a retry never counts twice.
+				int held = outbox.failed(pending);
+				if (held == 0)
+				{
+					return;
+				}
+				panel.setHeld(outbox.held());
+				chat("No answer from " + config.serverUrl().trim() + ". " + reports(held)
+					+ " waiting. They are sent when the site answers again, or press Retry in the side panel.");
 				return;
 			}
 
@@ -1097,12 +1099,44 @@ public class OsrsEventsPlugin extends Plugin
 		});
 	}
 
+	/** The panel's Retry button, and any answer from the site after it was unreachable. */
+	private void retryHeld()
+	{
+		outbox.resume();
+		panel.setHeld(0);
+		sendNext();
+	}
+
+	private void expireOutbox()
+	{
+		List<Outbox.Pending> expired = outbox.expire(Instant.now());
+		if (expired.isEmpty())
+		{
+			return;
+		}
+
+		panel.setHeld(outbox.held());
+		DateTimeFormatter time = DateTimeFormatter.ofPattern("HH:mm");
+		for (Outbox.Pending pending : expired)
+		{
+			String at = pending.occurredAt.atZone(ZoneId.systemDefault()).format(time);
+			panel.addRecent(pending.completion.name, "", "Not sent", ColorScheme.PROGRESS_ERROR_COLOR);
+			chat(pending.completion.name + " from " + at + " could not be sent. Claim it by hand on the site.");
+		}
+	}
+
+	private static String reports(int count)
+	{
+		return count == 1 ? "1 report is" : count + " reports are";
+	}
+
 	/** 401: the code is wrong until the config changes. 404: the API is off for now; the periodic refresh finds it again. */
 	private void stop(int status)
 	{
 		watch = Collections.emptySet();
 		characters = Collections.emptyList();
-		queue.clear();
+		outbox.clear();
+		panel.setHeld(0);
 
 		if (status == 401)
 		{

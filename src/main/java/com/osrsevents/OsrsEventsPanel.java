@@ -79,6 +79,8 @@ class OsrsEventsPanel extends PluginPanel
 	private final JLabel characterDetail = wrapped("", ColorScheme.LIGHT_GRAY_COLOR);
 	private final JButton statusLink;
 	private final JButton characterLink = linkButton(LinkBrowser::browse);
+	private final JLabel heldText = wrapped("", Color.WHITE);
+	private final JPanel held = column();
 	private final JPanel events = column();
 	private final JPanel recent = column();
 	private final JPanel races = column();
@@ -90,7 +92,7 @@ class OsrsEventsPanel extends PluginPanel
 	private List<ApiModels.OtherEvent> shownOthers;
 
 	/** @param openPluginCode what the button under the status does with its page */
-	OsrsEventsPanel(Runnable checkConnection, Consumer<String> openPluginCode)
+	OsrsEventsPanel(Runnable checkConnection, Consumer<String> openPluginCode, Runnable retryHeld)
 	{
 		statusLink = linkButton(openPluginCode);
 		setLayout(new BorderLayout());
@@ -111,6 +113,15 @@ class OsrsEventsPanel extends PluginPanel
 		check.addActionListener(e -> checkConnection.run());
 		top.add(spaced(check));
 		content.add(top);
+
+		held.setBorder(new EmptyBorder(0, GAP, GAP, GAP));
+		held.add(heldText);
+		JButton retry = new JButton("Retry");
+		retry.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+		retry.addActionListener(e -> retryHeld.run());
+		held.add(spaced(retry));
+		held.setVisible(false);
+		content.add(held);
 
 		JPanel who = column();
 		who.setBackground(ColorScheme.DARKER_GRAY_COLOR);
@@ -175,6 +186,18 @@ class OsrsEventsPanel extends PluginPanel
 			statusDetail.setText(html(detail));
 			statusDetail.setVisible(!detail.isEmpty());
 			showLink(statusLink, link, url);
+		});
+	}
+
+	/** Reports that could not reach the site; 0 hides the Retry button. */
+	void setHeld(int count)
+	{
+		SwingUtilities.invokeLater(() ->
+		{
+			heldText.setText(html(count == 1 ? "1 report not sent yet." : count + " reports not sent yet."));
+			held.setVisible(count > 0);
+			revalidate();
+			repaint();
 		});
 	}
 
