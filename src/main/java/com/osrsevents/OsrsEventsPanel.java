@@ -26,6 +26,7 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import javax.swing.border.EmptyBorder;
 import net.runelite.client.ui.ColorScheme;
 import net.runelite.client.ui.FontManager;
@@ -51,6 +52,9 @@ class OsrsEventsPanel extends PluginPanel
 	/** The gap RuneLite's own info and profile panels keep between blocks. */
 	private static final int GAP = 10;
 	private static final int BUTTON_HEIGHT = 30;
+	private static final String REFRESH = "Refresh";
+	/** Long enough to read the result, and it keeps impatient clicks off the server. */
+	private static final int REFRESH_PAUSE_MS = 3000;
 	/** Swing scales a CSS px by 1.3, so this is 195 of the 205 pixels inside the padding. */
 	private static final int TEXT_WIDTH = 150;
 	private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
@@ -79,6 +83,8 @@ class OsrsEventsPanel extends PluginPanel
 	private final JLabel character = wrapped("Not logged in", Color.WHITE);
 	private final JLabel characterDetail = wrapped("", ColorScheme.LIGHT_GRAY_COLOR);
 	private final JButton statusLink;
+	private final JButton refresh;
+	private final Timer refreshAgain;
 	private final JButton characterLink = linkButton(LinkBrowser::browse);
 	private final JLabel heldText = wrapped("", Color.WHITE);
 	private final JPanel held = column();
@@ -93,8 +99,16 @@ class OsrsEventsPanel extends PluginPanel
 	private List<ApiModels.OtherEvent> shownOthers;
 
 	/** @param openPluginCode what the button under the status does with its page */
-	OsrsEventsPanel(Runnable checkConnection, Consumer<String> openPluginCode, Runnable retryHeld)
+	OsrsEventsPanel(Runnable checkConnection, Runnable refreshEvents, Consumer<String> openPluginCode, Runnable retryHeld)
 	{
+		refresh = button(REFRESH, () ->
+		{
+			showRefresh("Refreshing", false);
+			refreshEvents.run();
+		});
+		refresh.setToolTipText("Ask the site for the latest state now");
+		refreshAgain = new Timer(REFRESH_PAUSE_MS, e -> showRefresh(REFRESH, true));
+		refreshAgain.setRepeats(false);
 		statusLink = linkButton(openPluginCode);
 		setLayout(new BorderLayout());
 		setBorder(new EmptyBorder(0, 0, 10, 0));
@@ -135,7 +149,7 @@ class OsrsEventsPanel extends PluginPanel
 		content.add(who);
 
 		content.add(spacer(GAP));
-		content.add(sectionTitle("Events"));
+		content.add(sectionTitle("Events", refresh));
 		content.add(events);
 
 		raceSection.add(spacer(GAP));
@@ -187,6 +201,25 @@ class OsrsEventsPanel extends PluginPanel
 			statusDetail.setText(html(detail));
 			statusDetail.setVisible(!detail.isEmpty());
 			showLink(statusLink, link, url);
+		});
+	}
+
+	private void showRefresh(String text, boolean enabled)
+	{
+		refresh.setText(text);
+		refresh.setEnabled(enabled);
+	}
+
+	/** The site answered, or could not be asked. Only says so when the Refresh button was what asked. */
+	void refreshed(boolean ok)
+	{
+		SwingUtilities.invokeLater(() ->
+		{
+			if (!refresh.isEnabled() && !refreshAgain.isRunning())
+			{
+				showRefresh(ok ? "Updated" : "Failed", false);
+				refreshAgain.start();
+			}
 		});
 	}
 
@@ -707,12 +740,19 @@ class OsrsEventsPanel extends PluginPanel
 		};
 	}
 
-	private static JComponent sectionTitle(String text)
+	private static JComponent sectionTitle(String text, JButton action)
 	{
-		JPanel title = header(text, "", "");
-		JLabel label = (JLabel) ((BorderLayout) title.getLayout()).getLayoutComponent(BorderLayout.WEST);
-		label.setPreferredSize(null);
-		label.setForeground(Color.WHITE);
+		JPanel title = new JPanel(new BorderLayout());
+		title.setAlignmentX(LEFT_ALIGNMENT);
+		title.setBackground(ColorScheme.DARKER_GRAY_COLOR);
+		title.setBorder(new EmptyBorder(GAP / 2, GAP, 0, GAP));
+		title.setMaximumSize(new Dimension(Integer.MAX_VALUE, BUTTON_HEIGHT + GAP / 2));
+		JLabel label = cell(text, Color.WHITE, SwingConstants.LEFT);
+		label.setFont(FontManager.getRunescapeBoldFont());
+		// Wide enough for every text it shows, so it does not jump.
+		action.setPreferredSize(new Dimension(90, BUTTON_HEIGHT));
+		title.add(label, BorderLayout.WEST);
+		title.add(action, BorderLayout.EAST);
 		return title;
 	}
 

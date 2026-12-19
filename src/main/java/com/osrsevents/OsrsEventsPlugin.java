@@ -166,7 +166,7 @@ public class OsrsEventsPlugin extends Plugin
 	@Override
 	protected void startUp()
 	{
-		panel = new OsrsEventsPanel(this::checkConnection, this::openPluginCode, this::retryHeld);
+		panel = new OsrsEventsPanel(this::checkConnection, () -> refreshWatch(false), this::openPluginCode, this::retryHeld);
 		navButton = NavigationButton.builder()
 			.tooltip("OSRS Events")
 			.icon(ImageUtil.loadImageResource(getClass(), "panel.png"))
@@ -715,11 +715,13 @@ public class OsrsEventsPlugin extends Plugin
 	{
 		if (!config.enabled() || rejected)
 		{
+			panel.refreshed(false);
 			return;
 		}
 
 		if (!api.isConfigured())
 		{
+			panel.refreshed(false);
 			if (announce)
 			{
 				chat(notConfigured());
@@ -729,6 +731,7 @@ public class OsrsEventsPlugin extends Plugin
 
 		api.fetchEvents((status, body) ->
 		{
+			panel.refreshed(status == 200);
 			if (status == 200)
 			{
 				ApiModels.EventsResponse events = api.parse(body, ApiModels.EventsResponse.class);
