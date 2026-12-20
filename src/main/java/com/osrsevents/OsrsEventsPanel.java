@@ -57,6 +57,9 @@ class OsrsEventsPanel extends PluginPanel
 	private static final int REFRESH_PAUSE_MS = 3000;
 	/** Swing scales a CSS px by 1.3, so this is 195 of the 205 pixels inside the padding. */
 	private static final int TEXT_WIDTH = 150;
+	/** The text beside the Refresh button. */
+	private static final int NARROW_TEXT_WIDTH = 88;
+	private static final int REFRESH_WIDTH = 80;
 	private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
 
 	/** One reported thing in the Recent table. */
@@ -99,14 +102,16 @@ class OsrsEventsPanel extends PluginPanel
 	private List<ApiModels.OtherEvent> shownOthers;
 
 	/** @param openPluginCode what the button under the status does with its page */
-	OsrsEventsPanel(Runnable checkConnection, Runnable refreshEvents, Consumer<String> openPluginCode, Runnable retryHeld)
+	OsrsEventsPanel(Runnable refreshNow, Consumer<String> openPluginCode, Runnable retryHeld)
 	{
 		refresh = button(REFRESH, () ->
 		{
 			showRefresh("Refreshing", false);
-			refreshEvents.run();
+			refreshNow.run();
 		});
 		refresh.setToolTipText("Ask the site for the latest state now");
+		// Wide enough for every text it shows, so it does not jump.
+		refresh.setPreferredSize(new Dimension(REFRESH_WIDTH, BUTTON_HEIGHT));
 		refreshAgain = new Timer(REFRESH_PAUSE_MS, e -> showRefresh(REFRESH, true));
 		refreshAgain.setRepeats(false);
 		statusLink = linkButton(openPluginCode);
@@ -119,14 +124,15 @@ class OsrsEventsPanel extends PluginPanel
 		JPanel top = column();
 		top.setBorder(new EmptyBorder(GAP, GAP, GAP, GAP));
 		status.setFont(FontManager.getRunescapeBoldFont());
-		top.add(status);
+		JPanel statusRow = new JPanel(new BorderLayout(GAP, 0));
+		statusRow.setOpaque(false);
+		statusRow.setAlignmentX(LEFT_ALIGNMENT);
+		statusRow.add(status, BorderLayout.CENTER);
+		statusRow.add(refresh, BorderLayout.EAST);
+		top.add(statusRow);
 		top.add(spacer(4));
 		top.add(statusDetail);
 		top.add(spaced(statusLink));
-		JButton check = new JButton("Check connection");
-		check.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-		check.addActionListener(e -> checkConnection.run());
-		top.add(spaced(check));
 		content.add(top);
 
 		held.setBorder(new EmptyBorder(0, GAP, GAP, GAP));
@@ -149,7 +155,7 @@ class OsrsEventsPanel extends PluginPanel
 		content.add(who);
 
 		content.add(spacer(GAP));
-		content.add(sectionTitle("Events", refresh));
+		content.add(sectionTitle("Events"));
 		content.add(events);
 
 		raceSection.add(spacer(GAP));
@@ -197,7 +203,10 @@ class OsrsEventsPanel extends PluginPanel
 		SwingUtilities.invokeLater(() ->
 		{
 			String dot = String.format("<font color='#%06x'>●</font> ", state.colour.getRGB() & 0xFFFFFF);
-			status.setText(page(dot + escape(title)));
+			// Asking again does not help while something still has to be set up.
+			boolean canRefresh = state != State.SETUP && url == null;
+			refresh.setVisible(canRefresh);
+			status.setText(page(dot + escape(title), canRefresh ? NARROW_TEXT_WIDTH : TEXT_WIDTH));
 			statusDetail.setText(html(detail));
 			statusDetail.setVisible(!detail.isEmpty());
 			showLink(statusLink, link, url);
@@ -740,19 +749,15 @@ class OsrsEventsPanel extends PluginPanel
 		};
 	}
 
-	private static JComponent sectionTitle(String text, JButton action)
+	private static JComponent sectionTitle(String text)
 	{
 		JPanel title = new JPanel(new BorderLayout());
 		title.setAlignmentX(LEFT_ALIGNMENT);
 		title.setBackground(ColorScheme.DARKER_GRAY_COLOR);
-		title.setBorder(new EmptyBorder(GAP / 2, GAP, 0, GAP));
-		title.setMaximumSize(new Dimension(Integer.MAX_VALUE, BUTTON_HEIGHT + GAP / 2));
+		title.setBorder(new EmptyBorder(GAP, GAP, GAP / 2, GAP));
 		JLabel label = cell(text, Color.WHITE, SwingConstants.LEFT);
 		label.setFont(FontManager.getRunescapeBoldFont());
-		// Wide enough for every text it shows, so it does not jump.
-		action.setPreferredSize(new Dimension(90, BUTTON_HEIGHT));
 		title.add(label, BorderLayout.WEST);
-		title.add(action, BorderLayout.EAST);
 		return title;
 	}
 
@@ -845,7 +850,7 @@ class OsrsEventsPanel extends PluginPanel
 
 	private static String html(String text)
 	{
-		return page(escape(text));
+		return page(escape(text), TEXT_WIDTH);
 	}
 
 	private static String escape(String text)
@@ -854,8 +859,8 @@ class OsrsEventsPanel extends PluginPanel
 	}
 
 	/** A fixed width makes a Swing label wrap instead of widening the sidebar. */
-	private static String page(String markup)
+	private static String page(String markup, int width)
 	{
-		return "<html><body style='width: " + TEXT_WIDTH + "px'>" + markup + "</body></html>";
+		return "<html><body style='width: " + width + "px'>" + markup + "</body></html>";
 	}
 }

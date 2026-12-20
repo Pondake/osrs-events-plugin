@@ -166,7 +166,7 @@ public class OsrsEventsPlugin extends Plugin
 	@Override
 	protected void startUp()
 	{
-		panel = new OsrsEventsPanel(this::checkConnection, () -> refreshWatch(false), this::openPluginCode, this::retryHeld);
+		panel = new OsrsEventsPanel(this::refreshNow, this::openPluginCode, this::retryHeld);
 		navButton = NavigationButton.builder()
 			.tooltip("OSRS Events")
 			.icon(ImageUtil.loadImageResource(getClass(), "panel.png"))
@@ -267,7 +267,14 @@ public class OsrsEventsPlugin extends Plugin
 		refreshWatch(config.chatStatus());
 	}
 
-	/** The config tick box and the panel button: try again now, and say the result in chat. */
+	/** The panel's Refresh button: also tries again after the site refused, and shows the result there. */
+	private void refreshNow()
+	{
+		rejected = false;
+		refreshWatch(false);
+	}
+
+	/** The config tick box: try again now, and say the result in chat. */
 	private void checkConnection()
 	{
 		rejected = false;
