@@ -286,6 +286,13 @@ public class OsrsEventsPlugin extends Plugin
 		refreshWatch(true);
 	}
 
+	/** The server's name, or nothing for the real site: only another one is worth a line. */
+	private String serverLabel()
+	{
+		String host = config.serverUrl().trim().replaceFirst("^https?://", "").replaceFirst("/+$", "");
+		return "osrs-events.com".equals(host) ? "" : host;
+	}
+
 	/** What the panel can say before the server has answered. */
 	private void showStatus()
 	{
@@ -747,7 +754,7 @@ public class OsrsEventsPlugin extends Plugin
 				claimPending = events != null && events.events != null
 					&& events.events.stream().anyMatch(event -> event.standing != null && event.standing.pending > 0);
 				log.debug("osrs-events watching {} names", watch.size());
-				panel.setStatus(OsrsEventsPanel.State.OK, "Connected", config.serverUrl().trim().replaceFirst("^https?://", ""));
+				panel.setStatus(OsrsEventsPanel.State.OK, "Connected", serverLabel());
 				if (outbox.held() > 0)
 				{
 					retryHeld();
@@ -1009,8 +1016,8 @@ public class OsrsEventsPlugin extends Plugin
 		else
 		{
 			panel.setCharacter(character, (current.main ? "Main" : "Alt of " + main)
-				+ (current.proven ? "" : ", not proven yet")
-				+ ". Your account holds " + held + " of " + maxCharacters + " characters.");
+				+ (current.proven ? "" : ", not proven yet"), null,
+				"Your account holds " + held + " of " + maxCharacters + " characters");
 		}
 	}
 

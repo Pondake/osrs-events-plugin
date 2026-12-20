@@ -4,6 +4,7 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Cursor;
 import java.awt.Dimension;
+import java.awt.Graphics;
 import java.awt.GridLayout;
 import java.awt.Insets;
 import java.awt.event.MouseAdapter;
@@ -15,11 +16,14 @@ import java.util.Locale;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.Deque;
 import java.util.List;
 import java.util.function.Consumer;
 import javax.swing.BoxLayout;
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -52,14 +56,14 @@ class OsrsEventsPanel extends PluginPanel
 	/** The gap RuneLite's own info and profile panels keep between blocks. */
 	private static final int GAP = 10;
 	private static final int BUTTON_HEIGHT = 30;
-	private static final String REFRESH = "Refresh";
+	private static final int BAR_HEIGHT = 4;
+	private static final String REFRESH = "Refresh: ask the site for the latest state now";
 	/** Long enough to read the result, and it keeps impatient clicks off the server. */
 	private static final int REFRESH_PAUSE_MS = 3000;
 	/** Swing scales a CSS px by 1.3, so this is 195 of the 205 pixels inside the padding. */
 	private static final int TEXT_WIDTH = 150;
 	/** The text beside the Refresh button. */
-	private static final int NARROW_TEXT_WIDTH = 88;
-	private static final int REFRESH_WIDTH = 80;
+	private static final int NARROW_TEXT_WIDTH = 125;
 	private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
 
 	/** One reported thing in the Recent table. */
@@ -104,15 +108,14 @@ class OsrsEventsPanel extends PluginPanel
 	/** @param openPluginCode what the button under the status does with its page */
 	OsrsEventsPanel(Runnable refreshNow, Consumer<String> openPluginCode, Runnable retryHeld)
 	{
-		refresh = button(REFRESH, () ->
+		refresh = button("", () ->
 		{
-			showRefresh("Refreshing", false);
+			showRefresh("Refreshing", RefreshIcon.Shape.ARROW, false);
 			refreshNow.run();
 		});
-		refresh.setToolTipText("Ask the site for the latest state now");
-		// Wide enough for every text it shows, so it does not jump.
-		refresh.setPreferredSize(new Dimension(REFRESH_WIDTH, BUTTON_HEIGHT));
-		refreshAgain = new Timer(REFRESH_PAUSE_MS, e -> showRefresh(REFRESH, true));
+		refresh.setPreferredSize(new Dimension(BUTTON_HEIGHT, BUTTON_HEIGHT));
+		showRefresh(REFRESH, RefreshIcon.Shape.ARROW, true);
+		refreshAgain = new Timer(REFRESH_PAUSE_MS, e -> showRefresh(REFRESH, RefreshIcon.Shape.ARROW, true));
 		refreshAgain.setRepeats(false);
 		statusLink = linkButton(openPluginCode);
 		setLayout(new BorderLayout());
@@ -213,9 +216,15 @@ class OsrsEventsPanel extends PluginPanel
 		});
 	}
 
-	private void showRefresh(String text, boolean enabled)
+	/** @param text what the icon means, for the tooltip and screen readers */
+	private void showRefresh(String text, RefreshIcon.Shape shape, boolean enabled)
 	{
-		refresh.setText(text);
+		Icon icon = new RefreshIcon(shape);
+		refresh.setIcon(icon);
+		// Swing would grey out the result otherwise; the icon dims itself while it waits.
+		refresh.setDisabledIcon(icon);
+		refresh.setToolTipText(text);
+		refresh.getAccessibleContext().setAccessibleName(text);
 		refresh.setEnabled(enabled);
 	}
 
@@ -226,7 +235,7 @@ class OsrsEventsPanel extends PluginPanel
 		{
 			if (!refresh.isEnabled() && !refreshAgain.isRunning())
 			{
-				showRefresh(ok ? "Updated" : "Failed", false);
+				showRefresh(ok ? "Updated" : "Could not refresh", ok ? RefreshIcon.Shape.DONE : RefreshIcon.Shape.FAILED, false);
 				refreshAgain.start();
 			}
 		});
@@ -253,8 +262,16 @@ class OsrsEventsPanel extends PluginPanel
 	/** @param url where the characters on the account are set, or null for no button */
 	void setCharacter(String name, String detail, String url)
 	{
+		setCharacter(name, detail, url, null);
+	}
+
+	/** @param tooltip more about the account, for who wants to know */
+	void setCharacter(String name, String detail, String url, String tooltip)
+	{
 		SwingUtilities.invokeLater(() ->
 		{
+			character.setToolTipText(tooltip);
+			characterDetail.setToolTipText(tooltip);
 			character.setText(html(name));
 			characterDetail.setText(html(detail));
 			showLink(characterLink, "Open character settings", url);
@@ -313,7 +330,7 @@ class OsrsEventsPanel extends PluginPanel
 		boolean anyOther = shownOthers != null && shownOthers.stream().anyMatch(o -> !o.isRace());
 		if ((list == null || list.isEmpty()) && !anyOther)
 		{
-			events.add(row(0, "", "No running bingo or board", "", ColorScheme.LIGHT_GRAY_COLOR, null));
+			events.add(row(0, null, "No running bingo or board", "", ColorScheme.LIGHT_GRAY_COLOR, null));
 		}
 		else if (list != null)
 		{
@@ -360,13 +377,15 @@ class OsrsEventsPanel extends PluginPanel
 		{
 			block.add(spacer(4));
 			block.add(ends(
-				bingo ? standing.at + " of " + standing.of + " squares" : "Tile " + standing.at + " of " + standing.of,
-				standing.rank == null ? "" : "Rank " + standing.rank + " of " + standing.entrants));
+				(bingo ? "Squares " : "Tile ") + standing.at + " / " + standing.of,
+				standing.rank == null ? "" : "Rank " + standing.rank + " / " + standing.entrants));
+			block.add(spacer(4));
+			block.add(bar(standing.at, standing.of));
 		}
 
-		block.add(spacer(GAP));
 		if (event.finish != null)
 		{
+			block.add(spacer(GAP));
 			block.add(wrapped((event.finish.team != null ? event.finish.team : "You") + " finished " + OsrsEventsPlugin.ordinal(event.finish.place)
 				+ (event.finish.provisional ? ", for now. Earlier claims are still in review." : "."), GOLD));
 		}
@@ -384,14 +403,16 @@ class OsrsEventsPanel extends PluginPanel
 		int open = event.targets == null ? 0 : event.targets.size();
 		if (bingo && open > 0)
 		{
-			buttons.add(button(expanded.contains(event.id) ? "Hide squares" : "Show squares", () ->
+			JButton fold = button(expanded.contains(event.id) ? "Hide squares" : "Show " + open + " open", () ->
 			{
 				if (!expanded.remove(event.id))
 				{
 					expanded.add(event.id);
 				}
 				renderEvents();
-			}));
+			});
+			fold.setToolTipText("The open squares the plugin can complete");
+			buttons.add(fold);
 		}
 		if (event.url != null && OsrsEventsApi.baseUrl(event.url) != null)
 		{
@@ -410,11 +431,14 @@ class OsrsEventsPanel extends PluginPanel
 
 	private static void addCardState(JPanel block, ApiModels.EventInfo event)
 	{
-		int open = event.targets == null ? 0 : event.targets.size();
-		block.add(wrapped(open == 0 ? "No open square the plugin can complete."
-			: open == 1 ? "1 open square the plugin can complete." : open + " open squares the plugin can complete.", Color.WHITE));
+		if (event.targets == null || event.targets.isEmpty())
+		{
+			block.add(spacer(GAP));
+			block.add(wrapped("Nothing open for the plugin", ColorScheme.LIGHT_GRAY_COLOR));
+		}
 		if (event.standing != null && event.standing.pending > 0)
 		{
+			block.add(spacer(GAP));
 			block.add(wrapped(event.standing.pending + " waiting for a host", ColorScheme.BRAND_ORANGE));
 		}
 	}
@@ -422,6 +446,7 @@ class OsrsEventsPanel extends PluginPanel
 	/** The task of the tile stood on, and under it how far it is. */
 	private static void addTileState(JPanel block, ApiModels.EventInfo event)
 	{
+		block.add(spacer(GAP));
 		ApiModels.Tile tile = event.tile;
 		if (tile == null)
 		{
@@ -448,10 +473,13 @@ class OsrsEventsPanel extends PluginPanel
 		{
 			block.add(wrapped("Rejected by a host, see the board", ColorScheme.BRAND_ORANGE));
 		}
-		else
+		else if (!tile.automatic)
 		{
-			block.add(wrapped(!tile.automatic ? "Claim this one on the site"
-				: tile.required > 1 ? tile.progress + " of " + tile.required + " done" : "Not done yet", ColorScheme.LIGHT_GRAY_COLOR));
+			block.add(wrapped("Claim this one on the site", ColorScheme.LIGHT_GRAY_COLOR));
+		}
+		else if (tile.required > 1)
+		{
+			block.add(wrapped(tile.progress + " / " + tile.required + " done", ColorScheme.LIGHT_GRAY_COLOR));
 		}
 	}
 
@@ -462,18 +490,57 @@ class OsrsEventsPanel extends PluginPanel
 			return;
 		}
 
-		int shown = Math.min(targets.size(), MAX_TARGETS_SHOWN);
-		for (int i = 0; i < shown; i++)
+		// Squares that ask for the same thing share a row.
+		Map<String, Integer> squares = new LinkedHashMap<>();
+		Map<String, ApiModels.Target> first = new LinkedHashMap<>();
+		for (ApiModels.Target target : targets)
 		{
-			ApiModels.Target target = targets.get(i);
+			String key = target.label + "\n" + target.name + "\n" + need(target);
+			squares.merge(key, 1, Integer::sum);
+			first.putIfAbsent(key, target);
+		}
+
+		int index = 0;
+		int left = targets.size();
+		for (Map.Entry<String, ApiModels.Target> entry : first.entrySet())
+		{
+			if (index == MAX_TARGETS_SHOWN)
+			{
+				break;
+			}
+			ApiModels.Target target = entry.getValue();
+			int count = squares.get(entry.getKey());
+			String need = need(target);
 			String label = target.label != null ? target.label : String.valueOf(target.name);
-			events.add(row(i, "", label, need(target), ColorScheme.LIGHT_GRAY_COLOR,
+			events.add(row(index++, null, count > 1 && !need.isEmpty() ? label + " " + need : label,
+				count > 1 ? count + " squares" : need, ColorScheme.LIGHT_GRAY_COLOR,
 				target.name != null && !target.name.equals(label) ? label + " (" + target.name + ")" : label));
+			left -= count;
 		}
-		if (targets.size() > shown)
+		if (left > 0)
 		{
-			events.add(row(shown, "", "+ " + (targets.size() - shown) + " more on the site", "", ColorScheme.LIGHT_GRAY_COLOR, null));
+			events.add(row(index, null, "+ " + left + " more on the site", "", ColorScheme.LIGHT_GRAY_COLOR, null));
 		}
+	}
+
+	/** A thin line that fills up as the event gets further. */
+	private static JComponent bar(int at, int of)
+	{
+		JComponent bar = new JComponent()
+		{
+			@Override
+			protected void paintComponent(Graphics g)
+			{
+				g.setColor(ColorScheme.MEDIUM_GRAY_COLOR);
+				g.fillRect(0, 0, getWidth(), getHeight());
+				g.setColor(ColorScheme.PROGRESS_COMPLETE_COLOR);
+				g.fillRect(0, 0, of <= 0 ? 0 : getWidth() * Math.min(at, of) / of, getHeight());
+			}
+		};
+		bar.setAlignmentX(LEFT_ALIGNMENT);
+		bar.setPreferredSize(new Dimension(0, BAR_HEIGHT));
+		bar.setMaximumSize(new Dimension(Integer.MAX_VALUE, BAR_HEIGHT));
+		return bar;
 	}
 
 	/** Two short texts on one line, one at each end. */
@@ -776,7 +843,8 @@ class OsrsEventsPanel extends PluginPanel
 	/**
 	 * One full-width table row: a narrow left column, the text, and a
 	 * right-aligned value. Rows alternate like the world hopper's. The text
-	 * is cut with an ellipsis; the tooltip carries all of it.
+	 * is cut with an ellipsis; the tooltip carries all of it. A null left
+	 * gives that column to the text.
 	 */
 	private static JPanel row(int index, String left, String centre, String right, Color rightColour, String tooltip)
 	{
@@ -794,7 +862,7 @@ class OsrsEventsPanel extends PluginPanel
 		row.setBackground(index % 2 == 0 ? ColorScheme.DARK_GRAY_COLOR : ColorScheme.DARKER_GRAY_COLOR);
 
 		JLabel l = cell(left, ColorScheme.LIGHT_GRAY_COLOR, SwingConstants.LEFT);
-		l.setPreferredSize(new Dimension(LEFT_COLUMN, ROW_HEIGHT));
+		l.setPreferredSize(new Dimension(left == null ? GAP - 8 : LEFT_COLUMN, ROW_HEIGHT));
 		JLabel c = cell(centre, Color.WHITE, SwingConstants.LEFT);
 		JLabel r = cell(right, rightColour, SwingConstants.RIGHT);
 		// An empty value gives its room to the text instead of cutting it off.
