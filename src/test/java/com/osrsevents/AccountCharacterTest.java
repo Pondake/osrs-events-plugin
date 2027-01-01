@@ -46,6 +46,17 @@ public class AccountCharacterTest
 	}
 
 	@Test
+	public void aReportOnlyGoesToTheServerItWasSavedFor()
+	{
+		Outbox.Pending pending = new Outbox.Pending(
+			new ApiModels.Completion("a-1", "npc_kill", "Zulrah", 1, "Main Sample", "2026-12-18T20:00:00Z", null), "https://osrs-events.com/");
+
+		assertTrue(OsrsEventsPlugin.canSend(pending, "https://osrs-events.com/", ACCOUNT));
+		assertFalse(OsrsEventsPlugin.canSend(pending, "https://example.com/", ACCOUNT));
+		assertFalse(OsrsEventsPlugin.canSend(pending, "https://osrs-events.com/", Collections.emptyList()));
+	}
+
+	@Test
 	public void theMainIsTheOneMarkedMain()
 	{
 		assertEquals("Main Sample", OsrsEventsPlugin.mainRsn(ACCOUNT));
