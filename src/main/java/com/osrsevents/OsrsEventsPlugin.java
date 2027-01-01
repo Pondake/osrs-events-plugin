@@ -1,9 +1,9 @@
 package com.osrsevents;
 
+import com.google.gson.Gson;
 import com.google.inject.Provides;
+import java.io.IOException;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
@@ -70,6 +70,7 @@ import net.runelite.http.api.loottracker.LootRecordType;
 @Slf4j
 @PluginDescriptor(
 	name = "OSRS Events",
+	internalName = "osrs-events-companion",
 	description = "Auto-completes event tasks on osrs-events.com",
 	tags = {"bingo", "clan", "events"}
 )
@@ -95,6 +96,8 @@ public class OsrsEventsPlugin extends Plugin
 	private static final int IDLE_REFRESH_SECONDS = 600;
 	private static final int PENDING_REFRESH_SECONDS = 15;
 	private static final int RETRY_TICKS = 10;
+	/** Once a minute, and only while a report is waiting. */
+	private static final int EXPIRE_TICKS = 100;
 	/** The follower or the inventory item shows up a tick or two after the pet message. */
 	private static final int PET_WAIT_TICKS = 5;
 
@@ -125,11 +128,17 @@ public class OsrsEventsPlugin extends Plugin
 	@Inject
 	private EventBus eventBus;
 
+	@Inject
+	private Gson gson;
+
 	private OsrsEventsPanel panel;
 	private NavigationButton navButton;
 
 	private volatile Set<String> watch = Collections.emptySet();
 	private final Outbox outbox = new Outbox();
+	private volatile OutboxStore outboxStore = new OutboxStore(null, null);
+	/** The server the outbox was last loaded for. */
+	private volatile String loadedFor;
 	private final AtomicBoolean sending = new AtomicBoolean();
 	private volatile boolean rejected;
 	/** The OSRS characters on the site account, main first, from the last answer. Empty until known or when the account has none. */
@@ -140,6 +149,7 @@ public class OsrsEventsPlugin extends Plugin
 	private volatile String notAddedReason;
 	private int ticks;
 	private int retryTicks;
+	private int expireTicks;
 	private final Map<String, Integer> killCounts = new HashMap<>();
 	private final Map<String, Integer> killCountTicks = new HashMap<>();
 	private final Map<String, Integer> activityTicks = new HashMap<>();
@@ -166,7 +176,7 @@ public class OsrsEventsPlugin extends Plugin
 	@Override
 	protected void startUp()
 	{
-		panel = new OsrsEventsPanel(this::refreshNow, this::openPluginCode, this::retryHeld);
+		panel = new OsrsEventsPanel(this::refreshNow, this::openPluginCode, () -> retryHeld(true));
 		navButton = NavigationButton.builder()
 			.tooltip("OSRS Events")
 			.icon(ImageUtil.loadImageResource(getClass(), "panel.png"))
@@ -178,6 +188,7 @@ public class OsrsEventsPlugin extends Plugin
 			clientToolbar.addNavigation(navButton);
 		}
 		showStatus();
+		openOutboxStore();
 
 		if (client.getGameState() == GameState.LOGGED_IN)
 		{
@@ -192,6 +203,8 @@ public class OsrsEventsPlugin extends Plugin
 		clientToolbar.removeNavigation(navButton);
 		watch = Collections.emptySet();
 		outbox.clear();
+		loadedFor = null;
+		outboxStore.close();
 		seenVerdicts.clear();
 		killCounts.clear();
 		killCountTicks.clear();
@@ -263,6 +276,8 @@ public class OsrsEventsPlugin extends Plugin
 		characters = Collections.emptyList();
 		identitySentFor = null;
 		notAddedReason = null;
+		outbox.parkAll();
+		loadSavedReports();
 		showStatus();
 		refreshWatch(config.chatStatus());
 	}
@@ -377,7 +392,14 @@ public class OsrsEventsPlugin extends Plugin
 			retryTicks = 0;
 			sendNext();
 		}
-		expireOutbox();
+		if (++expireTicks >= EXPIRE_TICKS)
+		{
+			expireTicks = 0;
+			if (outbox.any())
+			{
+				expireOutbox();
+			}
+		}
 	}
 
 	/**
@@ -712,7 +734,7 @@ public class OsrsEventsPlugin extends Plugin
 		}
 
 		Instant now = Instant.now();
-		outbox.add(new Outbox.Pending(new ApiModels.Completion(
+		Outbox.Pending pending = new Outbox.Pending(new ApiModels.Completion(
 			UUID.randomUUID().toString(),
 			kind,
 			name,
@@ -720,7 +742,9 @@ public class OsrsEventsPlugin extends Plugin
 			local.getName(),
 			now.toString(),
 			context
-		), now));
+		), OsrsEventsApi.serverKey(config.serverUrl()));
+		outbox.add(pending);
+		outboxStore.save(pending);
 		sendNext();
 	}
 
@@ -751,13 +775,14 @@ public class OsrsEventsPlugin extends Plugin
 				ApiModels.EventsResponse events = api.parse(body, ApiModels.EventsResponse.class);
 				watch = events == null || events.watch == null ? Collections.emptySet() : new HashSet<>(events.watch);
 				characters = charactersOf(events);
+				outbox.adopt(pending -> canSend(pending, OsrsEventsApi.serverKey(config.serverUrl()), characters));
 				claimPending = events != null && events.events != null
 					&& events.events.stream().anyMatch(event -> event.standing != null && event.standing.pending > 0);
 				log.debug("osrs-events watching {} names", watch.size());
 				panel.setStatus(OsrsEventsPanel.State.OK, "Connected", serverLabel());
 				if (outbox.held() > 0)
 				{
-					retryHeld();
+					retryHeld(false);
 				}
 				panel.setEvents(events == null ? null : events.events, events == null ? null : events.otherEvents);
 				panel.setRaces(events == null ? null : events.races, events == null ? null : events.otherEvents);
@@ -1140,8 +1165,14 @@ public class OsrsEventsPlugin extends Plugin
 		{
 			sending.set(false);
 
+			if (status > 0 && status < 500 && status != 429)
+			{
+				outbox.answered();
+			}
+
 			if (status == 200 || status == 201)
 			{
+				outboxStore.delete(pending);
 				ApiModels.CompletionResponse response = api.parse(body, ApiModels.CompletionResponse.class);
 				if (response != null && !response.duplicate)
 				{
@@ -1168,13 +1199,19 @@ public class OsrsEventsPlugin extends Plugin
 			}
 			else if (status == 401 || status == 404)
 			{
-				stop(status);
+				// Kept, not deleted: the code or the site may be fixed before the limit.
+				outbox.park(pending);
+				if (isCurrent(pending))
+				{
+					stop(status);
+				}
 			}
 			else if (status == 422)
 			{
+				outboxStore.delete(pending);
 				api.message(body, this::chat);
 			}
-			else
+			else if (isCurrent(pending))
 			{
 				// No answer, rate limited or a server error (a deploy answers 503): same client_event_id, so a retry never counts twice.
 				int held = outbox.failed(pending);
@@ -1187,17 +1224,36 @@ public class OsrsEventsPlugin extends Plugin
 					+ " waiting. They are sent when the site answers again, or press Retry in the side panel.");
 				return;
 			}
+			else
+			{
+				outbox.park(pending);
+			}
 
 			sendNext();
 		});
 	}
 
-	/** The panel's Retry button, and any answer from the site after it was unreachable. */
-	private void retryHeld()
+	/** The panel's Retry button, and any answer from the site after it was unreachable. Only the button retries a report the site keeps failing on. */
+	private void retryHeld(boolean all)
 	{
-		outbox.resume();
-		panel.setHeld(0);
+		outbox.resume(all);
+		panel.setHeld(outbox.held());
 		sendNext();
+	}
+
+	private void openOutboxStore()
+	{
+		try
+		{
+			outboxStore = new OutboxStore(getPluginDirectory(), gson);
+		}
+		catch (IOException | RuntimeException e)
+		{
+			log.debug("osrs-events has no folder for unsent reports", e);
+			outboxStore = new OutboxStore(null, gson);
+		}
+
+		loadSavedReports();
 	}
 
 	private void expireOutbox()
@@ -1209,13 +1265,45 @@ public class OsrsEventsPlugin extends Plugin
 		}
 
 		panel.setHeld(outbox.held());
-		DateTimeFormatter time = DateTimeFormatter.ofPattern("HH:mm");
-		for (Outbox.Pending pending : expired)
+		expired.forEach(outboxStore::delete);
+		String count = expired.size() == 1 ? "1 report" : expired.size() + " reports";
+		panel.addRecent(count, "", "Not sent", ColorScheme.PROGRESS_ERROR_COLOR);
+		chat(count + " older than 7 days could not be sent. Claim them by hand on the site.");
+	}
+
+	/** On a new server, starts over with the reports saved for it. They are sent once the site says the character is on the account. */
+	private void loadSavedReports()
+	{
+		String server = OsrsEventsApi.serverKey(config.serverUrl());
+		if (!server.equals(loadedFor))
 		{
-			String at = pending.occurredAt.atZone(ZoneId.systemDefault()).format(time);
-			panel.addRecent(pending.completion.name, "", "Not sent", ColorScheme.PROGRESS_ERROR_COLOR);
-			chat(pending.completion.name + " from " + at + " could not be sent. Claim it by hand on the site.");
+			loadedFor = server;
+			outbox.clear();
+			outboxStore.load(server, saved ->
+			{
+				if (saved.isEmpty())
+				{
+					return;
+				}
+
+				saved.forEach(outbox::park);
+				chat(reports(saved.size()) + " saved from an earlier session, and sent once the site answers.");
+				clientThread.invokeLater(() -> refreshWatch(false));
+			});
 		}
+		panel.setHeld(outbox.held());
+	}
+
+	/** A report is only ever sent to the server it was saved for, and only for a character on the account. */
+	static boolean canSend(Outbox.Pending pending, String server, List<ApiModels.OsrsCharacter> characters)
+	{
+		return pending.server.equals(server) && isAccountCharacter(pending.completion.rsn, characters);
+	}
+
+	/** A report sent before a change of server or account is not retried, or allowed to stop the plugin, for the new one. */
+	private boolean isCurrent(Outbox.Pending pending)
+	{
+		return canSend(pending, OsrsEventsApi.serverKey(config.serverUrl()), characters);
 	}
 
 	private static String reports(int count)
@@ -1228,7 +1316,7 @@ public class OsrsEventsPlugin extends Plugin
 	{
 		watch = Collections.emptySet();
 		characters = Collections.emptyList();
-		outbox.clear();
+		outbox.parkAll();
 		panel.setHeld(0);
 
 		if (status == 401)

@@ -58,6 +58,16 @@ chat, other players' names, and your exact coordinates.
 Reporting is off until you turn it on, and it stops the moment you turn it
 off.
 
+## Reports the site has not received
+
+When the site cannot be reached, reports are held and sent when it answers
+again. Each unsent report is also saved as a small file in the plugin's own
+RuneLite data folder (`.runelite/plugin-data/osrs-events-companion`), so
+closing or crashing the client does not lose it. A file is deleted when the
+report is accepted or refused, or after 7 days. A file records the server it
+was made for, and is only sent to that server, for a character on the
+account.
+
 ## Setup
 
 1. Install the plugin.

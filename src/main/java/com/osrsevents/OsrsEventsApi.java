@@ -69,6 +69,13 @@ class OsrsEventsApi
 		return url != null && (url.isHttps() || "127.0.0.1".equals(url.host())) ? url : null;
 	}
 
+	/** The address as it is saved with an unsent report. */
+	static String serverKey(String serverUrl)
+	{
+		HttpUrl url = baseUrl(serverUrl);
+		return url == null ? serverUrl.trim() : url.toString();
+	}
+
 	boolean isConfigured()
 	{
 		return !config.token().trim().isEmpty() && baseUrl(config.serverUrl()) != null;
